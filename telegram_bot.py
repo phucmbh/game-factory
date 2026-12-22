@@ -100,6 +100,17 @@ def _lessons_view():
     return "\n\n".join(lines)[-4000:], InlineKeyboardMarkup(rows)
 
 
+def _is_running():
+    o.DATA.mkdir(parents=True, exist_ok=True)
+    lock_file = str(o.DATA / "run.lock")
+    return subprocess.run(["flock", "-n", lock_file, "true"], capture_output=True).returncode != 0
+
+
+def _status_text():
+    state = "🟢 Đang chạy 1 chu kỳ..." if _is_running() else "⚪ Đang rảnh"
+    return f"⚙️ Trạng thái máy: {state}\n{o.status()}"
+
+
 def _trigger_run():
     """Chạy 1 chu kỳ orchestrator.py run có khóa flock -n (không chặn bot)."""
     o.DATA.mkdir(parents=True, exist_ok=True)
@@ -124,7 +135,7 @@ async def _reply(msg, text, reply_markup=None):
 
 
 async def menu(u: Update, c: ContextTypes.DEFAULT_TYPE):
-    text = f"🏭 Xưởng Game Tự Động\n{o.status()}\n\nThêm task mới:\n/addtask Tiêu đề | scripts/a.gd, scenes/a.tscn"
+    text = f"🏭 Xưởng Game Tự Động\n{_status_text()}\n\nThêm task mới:\n/addtask Tiêu đề | scripts/a.gd, scenes/a.tscn"
     await u.message.reply_text(text, reply_markup=main_menu_markup())
 
 
@@ -134,7 +145,7 @@ async def start(u: Update, c: ContextTypes.DEFAULT_TYPE):
 
 
 async def status(u: Update, c: ContextTypes.DEFAULT_TYPE):
-    await _reply(u.message, o.status(), main_menu_markup())
+    await _reply(u.message, _status_text(), main_menu_markup())
 
 
 async def show(u: Update, c: ContextTypes.DEFAULT_TYPE):
@@ -263,10 +274,10 @@ async def on_callback(u: Update, c: ContextTypes.DEFAULT_TYPE):
     msg = q.message
 
     if data == "act:menu":
-        text = f"🏭 Xưởng Game Tự Động\n{o.status()}\n\nThêm task mới:\n/addtask Tiêu đề | scripts/a.gd, scenes/a.tscn"
+        text = f"🏭 Xưởng Game Tự Động\n{_status_text()}\n\nThêm task mới:\n/addtask Tiêu đề | scripts/a.gd, scenes/a.tscn"
         await msg.reply_text(text, reply_markup=main_menu_markup())
     elif data == "act:status":
-        await msg.reply_text(o.status(), reply_markup=main_menu_markup())
+        await msg.reply_text(_status_text(), reply_markup=main_menu_markup())
     elif data == "act:backlog":
         text, kb = _backlog_view()
         await msg.reply_text(text, reply_markup=kb)

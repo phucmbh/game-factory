@@ -678,7 +678,8 @@ def propose():
             return
         done = [t["title"] for t in tasks if t["status"] == "done"]
     data = parse_json(ask("game-lead",
-                          'Đề xuất tối đa 3 task nhỏ (mỗi task 1-2 file) trong phạm vi GDD. Chỉ trả về JSON '
+                          'Đề xuất tối đa 3 task code/scene nhỏ (mỗi task 1-2 file trong scripts/, scenes/, assets/, tests/; '
+                          'KHÔNG đề xuất task sửa GDD.md hay docs/) trong phạm vi GDD. Chỉ trả về JSON '
                           '{"tasks":[{"title":"","description":"","files":["scripts/a.gd"]}]}',
                           f"{read('GDD.md')}\nĐã xong: {done}"))
     proposed = data.get("tasks")
