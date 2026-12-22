@@ -41,6 +41,7 @@ WEB_DIR = Path(os.environ.get("GF_WEB_DIR", str(DATA / "web-preview")))
 WEB_URL = os.environ.get("GF_WEB_URL", "").strip()
 ENABLE_SCREENSHOT = os.environ.get("GF_SCREENSHOT", "1").strip().lower() in ("1", "true", "yes")
 ENABLE_WEB_EXPORT = os.environ.get("GF_WEB_EXPORT", "1").strip().lower() in ("1", "true", "yes")
+ENABLE_REVIEW = os.environ.get("GF_REVIEW", "1").strip().lower() in ("1", "true", "yes")
 BRANCH = "auto-dev"
 SANDBOX_ROOT = os.environ.get("GF_SANDBOX_ROOT", "/var/lib/gf-sandbox")
 SANDBOX_USER = os.environ.get("GF_SANDBOX_USER", "gamerun")
@@ -688,6 +689,46 @@ def propose():
     notify(f"Hết task. Đề xuất mới: {', '.join(ids)}. Xem /backlog rồi /approve <id>.")
 
 
+def review_changes(task):
+    """Reviewer độc lập (group/game-lead) soi diff sau khi pass Quality Gate, trước khi commit."""
+    diff_parts = []
+    tracked_diff = git("diff")
+    if tracked_diff:
+        diff_parts.append(tracked_diff)
+    untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
+    for rel in untracked:
+        if Path(rel).suffix.lower() in (".gd", ".tscn", ".tres", ".json", ".md"):
+            diff_parts.append(f"--- NEW FILE: {rel} ---\n{read(rel)[:3000]}")
+    combined = "\n\n".join(diff_parts).strip()
+    if not combined:
+        return True, ""
+    docs_block = "\n".join(f"--- {d} ---\n{read(d)[:2000]}" for d in select_docs(task))
+    lessons = build_lessons_block(task, "", LESSONS_LEARNED)
+    system = (
+        "Bạn là Reviewer độc lập cho game Godot 4.8. Kiểm tra thay đổi so với yêu cầu task, GDD và RULES.\n"
+        "CHỈ từ chối (approve=false) khi có lỗi THẬT: thiếu/sai yêu cầu task, sai luật GDD, bug logic rõ ràng, "
+        "rò rỉ node/signal, hoặc phá vỡ tính năng cũ. KHÔNG từ chối vì style, khoảng trắng hay đặt tên nhỏ.\n"
+        'Chỉ trả về JSON: {"approve": true, "issues": []} hoặc {"approve": false, "issues": ["mô tả lỗi cụ thể cần sửa"]}.'
+    )
+    user = (
+        f"# Task {task['id']}: {task['title']}\n{task.get('description', '')}\n"
+        f"# GDD\n{read('GDD.md')[:3000]}\n# RULES\n{read('RULES.md')[:1500]}\n"
+        + (f"# Tài liệu liên quan\n{docs_block}\n" if docs_block else "")
+        + (f"{lessons}\n" if lessons else "")
+        + f"# Thay đổi thực tế\n{combined[:12000]}"
+    )
+    try:
+        data = parse_json(ask("game-lead", system, user))
+        approved = bool(data.get("approve", True))
+        issues = [str(x).strip() for x in (data.get("issues") or []) if str(x).strip()]
+        if not approved and issues:
+            return False, "REVIEW_REJECT (Reviewer độc lập yêu cầu sửa):\n- " + "\n- ".join(issues[:6])
+        return True, ""
+    except (requests.RequestException, KeyError, ValueError, TypeError) as e:
+        print("Review độc lập bỏ qua do lỗi tạm:", type(e).__name__, e)
+        return True, ""
+
+
 def run():
     reset_repo()
     with backlog() as tasks:
@@ -715,9 +756,15 @@ def run():
         made.extend(new_made)
         generated.update(new_made)
         ok, log = quality_gate()
-        if ok:
-            break
-        last_gate_error = log
+        if not ok:
+            last_gate_error = log
+            continue
+        if ENABLE_REVIEW:
+            rev_ok, rev_log = review_changes(task)
+            if not rev_ok:
+                ok, log = False, rev_log
+                continue
+        break
     if not ok:
         reset_repo()
         set_status(task["id"], "blocked")
