@@ -39,6 +39,8 @@ LESSONS_LOCK = DATA / "lessons.lock"
 CC0_DIR = Path(os.environ.get("GF_CC0_DIR", str(APP / "cc0-library")))
 WEB_DIR = Path(os.environ.get("GF_WEB_DIR", str(DATA / "web-preview")))
 WEB_URL = os.environ.get("GF_WEB_URL", "").strip()
+if WEB_URL and not WEB_URL.endswith("/") and not WEB_URL.endswith(".html"):
+    WEB_URL += "/"
 ENABLE_SCREENSHOT = os.environ.get("GF_SCREENSHOT", "1").strip().lower() in ("1", "true", "yes")
 ENABLE_WEB_EXPORT = os.environ.get("GF_WEB_EXPORT", "1").strip().lower() in ("1", "true", "yes")
 ENABLE_REVIEW = os.environ.get("GF_REVIEW", "1").strip().lower() in ("1", "true", "yes")
