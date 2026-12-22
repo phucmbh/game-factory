@@ -1,0 +1,10 @@
+.env
+deploy_key
+*.key
+*.pem
+__pycache__/
+*.pyc
+*.zip
+data/
+workspace/
+cc0-library/
