@@ -33,6 +33,7 @@ APP = Path(os.environ.get("GF_APP", Path(__file__).resolve().parent))
 load_dotenv(APP / ".env")
 REPO, DATA = APP / "workspace", APP / "data"
 BACKLOG = DATA / "backlog.json"
+GDD_PENDING = DATA / "gdd_pending.json"
 LESSONS_LEARNED = APP / "LESSONS_LEARNED.md"
 LESSONS_PENDING = DATA / "LESSONS_PENDING.md"
 LESSONS_LOCK = DATA / "lessons.lock"
@@ -907,6 +908,71 @@ def init(url):
         git("commit", "-q", "-m", "chore: khung dự án")
     git("push", "-q", "-u", "origin", BRANCH)
     print("Đã sẵn sàng. Sửa GDD.md rồi thêm task.")
+
+
+def get_pending_gdd():
+    if not GDD_PENDING.exists():
+        return None
+    try:
+        return json.loads(GDD_PENDING.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def draft_gdd(idea_text="", feedback=""):
+    """Dùng group/game-lead soạn (hoặc chỉnh sửa) bản nháp GDD.md + 3-5 task đầu tiên."""
+    existing = get_pending_gdd() if feedback else None
+    system = (
+        "Bạn là Game Designer & Tech Lead cho Godot 4.8. Hãy viết bản thiết kế game (GDD.md) ngắn gọn, rõ ràng, thực chiến "
+        "(tối đa 50 dòng, gồm 5 mục: 1. Thể loại & Màn hình, 2. Core Loop, 3. Điều khiển dùng các phím có sẵn ui_left/ui_right/ui_up/ui_down/ui_accept hoặc chuột/chạm, "
+        "4. Lộ trình 5 tính năng MVP, 5. Phong cách & Asset placeholder) và đề xuất 3-5 task code/scene đầu tiên thật nhỏ gọn, đi từ dễ đến khó.\n"
+        'Chỉ trả về JSON: {"gdd": "# GDD\\n...", "tasks": [{"title": "...", "description": "..."}]}.'
+    )
+    if existing and feedback:
+        user = (
+            f"# Bản nháp GDD hiện tại\n{existing.get('gdd', '')}\n\n"
+            f"# Danh sách task hiện tại\n{json.dumps(existing.get('tasks', []), ensure_ascii=False)}\n\n"
+            f"# Yêu cầu chỉnh sửa / bổ sung của người dùng\n{feedback}"
+        )
+    else:
+        user = f"# Ý tưởng game của người dùng\n{idea_text}"
+    data = parse_json(ask("game-lead", system, user))
+    gdd_md = str(data.get("gdd") or "").strip()
+    tasks = [
+        {"title": str(t["title"]).strip(), "description": str(t.get("description", "")).strip()}
+        for t in (data.get("tasks") or [])[:5]
+        if isinstance(t, dict) and str(t.get("title", "")).strip()
+    ]
+    if not gdd_md or not tasks:
+        raise ValueError("Model chưa trả về đầy đủ GDD và danh sách task.")
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = GDD_PENDING.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"gdd": gdd_md, "tasks": tasks}, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(GDD_PENDING)
+    return gdd_md, tasks
+
+
+def approve_gdd():
+    """Ghi GDD.md vào repo game, commit/push auto-dev và nạp toàn bộ task nháp vào backlog."""
+    draft = get_pending_gdd()
+    if not draft:
+        return False, "Không có bản nháp GDD nào đang chờ duyệt.", []
+    reset_repo()
+    (REPO / "GDD.md").write_text(draft["gdd"].rstrip() + "\n", encoding="utf-8")
+    git("add", "GDD.md")
+    if git("status", "--porcelain"):
+        git("commit", "-q", "-m", "docs: cập nhật GDD.md từ ý tưởng đã duyệt")
+        git("push", "-q", "origin", BRANCH)
+    ids = [add_task(t["title"], [], "pending", t.get("description", "")) for t in draft.get("tasks", [])]
+    GDD_PENDING.unlink(missing_ok=True)
+    return True, f"Đã lưu GDD.md lên nhánh {BRANCH} và nạp {len(ids)} task: {', '.join(ids)}", ids
+
+
+def discard_gdd():
+    if GDD_PENDING.exists():
+        GDD_PENDING.unlink(missing_ok=True)
+        return True
+    return False
 
 
 def sync_factory_repo(commit_msg=None):
