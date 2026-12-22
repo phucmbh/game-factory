@@ -59,7 +59,7 @@ def _backlog_view():
     with o.backlog() as tasks:
         open_tasks = [t for t in tasks if t["status"] not in ("done", "rejected")]
     if not open_tasks:
-        return "Không còn task mở.\nThêm task: /addtask Tiêu đề | scripts/a.gd, scenes/a.tscn", main_menu_markup()
+        return "Không còn task mở.\nThêm task: /addtask Mô tả việc cần làm", main_menu_markup()
     lines = [f"{t['id']} [{t['status']}] {t['title']}" for t in open_tasks]
     rows = []
     for t in open_tasks:
@@ -135,7 +135,7 @@ async def _reply(msg, text, reply_markup=None):
 
 
 async def menu(u: Update, c: ContextTypes.DEFAULT_TYPE):
-    text = f"🏭 Xưởng Game Tự Động\n{_status_text()}\n\nThêm task mới:\n/addtask Tiêu đề | scripts/a.gd, scenes/a.tscn"
+    text = f"🏭 Xưởng Game Tự Động\n{_status_text()}\n\nThêm task mới:\n/addtask Mô tả việc cần làm"
     await u.message.reply_text(text, reply_markup=main_menu_markup())
 
 
@@ -156,7 +156,7 @@ async def show(u: Update, c: ContextTypes.DEFAULT_TYPE):
 async def addtask(u: Update, c: ContextTypes.DEFAULT_TYPE):
     title, _, files = " ".join(c.args).partition("|")
     if not title.strip():
-        return await _reply(u.message, "Cú pháp: /addtask Tiêu đề | scripts/a.gd, scenes/a.tscn")
+        return await _reply(u.message, "Cú pháp: /addtask Mô tả việc cần làm\nVí dụ: /addtask Thêm thanh máu và điểm số ở góc trên màn hình")
     tid = o.add_task(title.strip(), [f.strip() for f in files.split(",") if f.strip()])
     kb = InlineKeyboardMarkup([[
         InlineKeyboardButton("▶️ Chạy ngay", callback_data="act:run"),
@@ -274,7 +274,7 @@ async def on_callback(u: Update, c: ContextTypes.DEFAULT_TYPE):
     msg = q.message
 
     if data == "act:menu":
-        text = f"🏭 Xưởng Game Tự Động\n{_status_text()}\n\nThêm task mới:\n/addtask Tiêu đề | scripts/a.gd, scenes/a.tscn"
+        text = f"🏭 Xưởng Game Tự Động\n{_status_text()}\n\nThêm task mới:\n/addtask Mô tả việc cần làm"
         await msg.reply_text(text, reply_markup=main_menu_markup())
     elif data == "act:status":
         await msg.reply_text(_status_text(), reply_markup=main_menu_markup())
@@ -355,7 +355,7 @@ async def post_init(app: Application):
         BotCommand("menu", "Hiện bảng điều khiển nút bấm"),
         BotCommand("status", "Xem tiến độ backlog"),
         BotCommand("backlog", "Xem task mở & duyệt nhanh"),
-        BotCommand("addtask", "Thêm task: Tiêu đề | file1, file2"),
+        BotCommand("addtask", "Thêm task mới (chỉ cần mô tả)"),
         BotCommand("run", "Chạy ngay 1 chu kỳ"),
         BotCommand("pendinglessons", "Xem & duyệt bài học mới"),
         BotCommand("web", "Export bản chơi thử HTML5"),

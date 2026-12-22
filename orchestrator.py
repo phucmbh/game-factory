@@ -596,24 +596,53 @@ def work_json(task, error_log, group, lessons):
     return str(data.get("note", ""))
 
 
+def auto_pick_files(task, limit=8):
+    """Tự động chọn các file code/scene liên quan trong repo khi user không ghi tên file."""
+    tracked = git("ls-files", "--cached", "--others", "--exclude-standard").splitlines()
+    code_files = [
+        f for f in tracked
+        if len(Path(f).parts) >= 2
+        and Path(f).parts[0] in ("scripts", "scenes", "tests")
+        and Path(f).suffix in (".gd", ".tscn", ".tres")
+        and (REPO / f).is_file()
+    ]
+    if len(code_files) <= limit:
+        return code_files
+    context = f"{task.get('title', '')} {task.get('description', '')}".lower()
+    tokens = {t for t in re.split(r"[^a-z0-9]+", context) if len(t) > 2}
+
+    def score(path):
+        p_low = path.lower()
+        s = sum(3 for t in tokens if t in p_low)
+        if path in ("scenes/main.tscn", "scripts/main.gd"):
+            s += 2
+        return s
+
+    code_files.sort(key=lambda p: (-score(p), p))
+    return code_files[:limit]
+
+
 def work_aider(task, error_log, group, lessons, generated=()):
     aider_cmd = AIDER_BIN if Path(AIDER_BIN).is_file() else shutil.which("aider")
     if not aider_cmd:
         raise RuntimeError(f"Không tìm thấy aider tại {AIDER_BIN}")
     ensure_git_exclude()
+    tree = "\n".join(git("ls-files", "--cached", "--others", "--exclude-standard").splitlines()[:200])
     prompt_parts = [
         f"Bạn là lập trình viên Godot 4.8. Thực hiện task {task['id']}: {task['title']}",
         task.get("description", ""),
         "Quy tắc bắt buộc:",
         "- CHỈ được tạo hoặc sửa file trong scripts/ (.gd), scenes/ (.tscn, .tres), assets/ (.tres, .json), tests/ (.gd) và ASSETS.md.",
         "- KHÔNG sửa project.godot, GDD.md, RULES.md hay bất kỳ file nào khác.",
+        "- Tự chọn các file phù hợp trong repo hoặc tự tạo file mới nếu cần.",
         "- Nếu viết unit test trong tests/test_*.gd (extends RefCounted), mỗi hàm `test_*()` trả về `true` (hoặc `\"\"`) khi đạt, `false` hoặc chuỗi lỗi khi sai.",
         "- Nếu cần ảnh PNG, âm thanh WAV hoặc model 3D GLB mới, thêm dòng `- [PLACEHOLDER] res://assets/<ten>.png 32x32 #ffcc00`, "
         "`- [PLACEHOLDER] res://assets/<ten>.wav 0.2s 440hz` hoặc `- [PLACEHOLDER] res://assets/<ten>.glb <tu khoa>` vào ASSETS.md.",
+        f"Danh sách file hiện có trong repo:\n{tree}",
         lessons,
     ]
     if task.get("files"):
-        prompt_parts.append("File liên quan của task: " + ", ".join(task["files"]))
+        prompt_parts.append("Gợi ý file liên quan của task: " + ", ".join(task["files"]))
     if error_log:
         prompt_parts.append(f"Lần trước bị lỗi sau, hãy sửa dứt điểm:\n{error_log}")
     message = "\n\n".join(p for p in prompt_parts if p)
@@ -623,8 +652,10 @@ def work_aider(task, error_log, group, lessons, generated=()):
         if f not in read_only:
             read_only.append(f)
     gen = set(generated)
+    requested = [f for f in task.get("files", []) if (REPO / f).is_file()]
+    candidates = requested if requested else auto_pick_files(task)
     editable = []
-    for f in dict.fromkeys([*task.get("files", []), *changed_files(), "ASSETS.md"]):
+    for f in dict.fromkeys([*candidates, *changed_files(), "ASSETS.md"]):
         if f not in read_only and f not in gen and (REPO / f).is_file():
             editable.append(f)
 
