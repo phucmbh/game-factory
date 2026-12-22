@@ -43,10 +43,13 @@ if [[ "${SKIP_TEMPLATES:-0}" != 1 ]]; then
   fi
 fi
 
-install -d -o factory -g factory -m 750 $APP $APP/data $APP/data/web-preview $APP/cc0-library
+install -d -o factory -g factory -m 750 $APP $APP/core $APP/data $APP/data/web-preview $APP/cc0-library
 install -d -o factory -g gamerun -m 2770 /var/lib/gf-sandbox
-for f in orchestrator.py telegram_bot.py asset_generator.py lessons.py web_preview.py r2_sync.py playstore_research.py; do
+for f in orchestrator.py telegram_bot.py web_preview.py; do
   install -o factory -g factory -m 640 "$SRC/$f" "$APP/$f"
+done
+for f in "$SRC"/core/*.py; do
+  install -o factory -g factory -m 640 "$f" "$APP/core/$(basename "$f")"
 done
 [[ -f $APP/LESSONS_LEARNED.md ]] || install -o factory -g factory -m 640 "$SRC/LESSONS_LEARNED.md" $APP/
 if [[ ! -f $APP/.env ]]; then
