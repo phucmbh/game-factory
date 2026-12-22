@@ -22,6 +22,7 @@ from lessons import (
     record_error_and_maybe_propose,
     reject_pending,
 )
+from playstore_research import fetch_playstore_reviews
 from r2_sync import (
     is_configured as r2_configured,
     make_backup_zip,
@@ -35,6 +36,7 @@ load_dotenv(APP / ".env")
 REPO, DATA = APP / "workspace", APP / "data"
 BACKLOG = DATA / "backlog.json"
 GDD_PENDING = DATA / "gdd_pending.json"
+PLAYSTORE_REPORT = DATA / "playstore_report.json"
 AUTOPILOT_FLAG = DATA / "autopilot.on"
 LESSONS_LEARNED = APP / "LESSONS_LEARNED.md"
 LESSONS_PENDING = DATA / "LESSONS_PENDING.md"
@@ -942,7 +944,18 @@ def draft_gdd(idea_text="", feedback=""):
             f"# Yêu cầu chỉnh sửa / bổ sung của người dùng\n{feedback}"
         )
     else:
+        ps_block = ""
+        try:
+            _, ps_block = fetch_playstore_reviews(idea_text, max_apps=2, reviews_per_app=16)
+        except Exception as e:
+            print("Bỏ qua cào review CH Play khi soạn GDD:", type(e).__name__, e)
         user = f"# Ý tưởng game của người dùng\n{idea_text}"
+        if ps_block:
+            user += (
+                "\n\n# Review thực tế từ người chơi trên CH Play của các game tương tự "
+                "(hãy tận dụng điểm khen và khắc phục triệt để các điểm bị chê trong GDD & lộ trình task):\n"
+                + ps_block[:6000]
+            )
     data = parse_json(ask("game-lead", system, user))
     gdd_md = str(data.get("gdd") or "").strip()
     docs = []
@@ -1049,6 +1062,61 @@ def discard_gdd():
         GDD_PENDING.unlink(missing_ok=True)
         return True
     return False
+
+
+def analyze_playstore(query):
+    """Cào review thật trên CH Play và tổng hợp điểm cần cải tiến về Gameplay, Đồ họa, Giao diện (UI)."""
+    apps, raw_reviews = fetch_playstore_reviews(query, max_apps=3, reviews_per_app=20)
+    if not raw_reviews:
+        raise ValueError(f"Không tìm thấy game/review phù hợp trên CH Play cho: {query}")
+    system = (
+        "Bạn là Game Product Analyst chuyên phân tích review người chơi trên Google Play (CH Play).\n"
+        "Dựa trên các review thật bên dưới, hãy tổng hợp ngắn gọn, thực chiến bằng tiếng Việt thành 4 phần:\n"
+        "- gameplay: 3-4 điểm cần cải tiến/lưu ý về gameplay, cân bằng, điều khiển\n"
+        "- graphics: 2-3 điểm cần cải tiến/lưu ý về đồ họa, hiệu ứng, hình ảnh\n"
+        "- ui: 2-3 điểm cần cải tiến/lưu ý về giao diện, HUD, nút bấm, menu\n"
+        "- tasks: 3-5 task cải tiến cụ thể, nhỏ gọn có thể code trực tiếp trong Godot 4.8.\n"
+        'Chỉ trả về JSON: {"summary": "tóm tắt 1-2 câu", "gameplay": ["..."], "graphics": ["..."], "ui": ["..."], '
+        '"tasks": [{"title": "...", "description": "..."}]}.'
+    )
+    user = f"# Từ khóa / Game: {query}\n\n# Review thật từ CH Play\n{raw_reviews[:10000]}"
+    data = parse_json(ask("game-lead", system, user))
+    report = {
+        "query": query,
+        "apps": [{"appId": a["appId"], "title": a["title"], "score": a.get("score")} for a in apps],
+        "summary": str(data.get("summary") or "").strip(),
+        "gameplay": [str(x).strip() for x in (data.get("gameplay") or []) if str(x).strip()][:5],
+        "graphics": [str(x).strip() for x in (data.get("graphics") or []) if str(x).strip()][:4],
+        "ui": [str(x).strip() for x in (data.get("ui") or []) if str(x).strip()][:4],
+        "tasks": [
+            {"title": str(t["title"]).strip(), "description": str(t.get("description", "")).strip()}
+            for t in (data.get("tasks") or [])[:5]
+            if isinstance(t, dict) and str(t.get("title", "")).strip()
+        ],
+    }
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = PLAYSTORE_REPORT.with_suffix(".tmp")
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(PLAYSTORE_REPORT)
+    return report
+
+
+def get_playstore_report():
+    if not PLAYSTORE_REPORT.exists():
+        return None
+    try:
+        return json.loads(PLAYSTORE_REPORT.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def queue_playstore_tasks():
+    """Đưa các task cải tiến từ báo cáo CH Play gần nhất vào hàng đợi backlog."""
+    rep = get_playstore_report()
+    if not rep or not rep.get("tasks"):
+        return False, "Chưa có báo cáo CH Play hoặc không có task cải tiến nào.", []
+    ids = [add_task(t["title"], [], "pending", t.get("description", "")) for t in rep["tasks"]]
+    return True, f"Đã nạp {len(ids)} task cải tiến từ review CH Play vào hàng đợi: {', '.join(ids)}", ids
 
 
 def sync_factory_repo(commit_msg=None):

@@ -45,7 +45,7 @@ fi
 
 install -d -o factory -g factory -m 750 $APP $APP/data $APP/data/web-preview $APP/cc0-library
 install -d -o factory -g gamerun -m 2770 /var/lib/gf-sandbox
-for f in orchestrator.py telegram_bot.py asset_generator.py lessons.py web_preview.py r2_sync.py; do
+for f in orchestrator.py telegram_bot.py asset_generator.py lessons.py web_preview.py r2_sync.py playstore_research.py; do
   install -o factory -g factory -m 640 "$SRC/$f" "$APP/$f"
 done
 [[ -f $APP/LESSONS_LEARNED.md ]] || install -o factory -g factory -m 640 "$SRC/LESSONS_LEARNED.md" $APP/
@@ -84,7 +84,7 @@ if [[ -f "$SRC/deploy_key" ]]; then
 fi
 [[ -d $APP/venv ]] || sudo -u factory python3 -m venv $APP/venv
 sudo -u factory -H $APP/venv/bin/pip install -q --upgrade pip
-sudo -u factory -H $APP/venv/bin/pip install -q requests python-dotenv python-telegram-bot pillow aider-chat boto3
+sudo -u factory -H $APP/venv/bin/pip install -q requests python-dotenv python-telegram-bot pillow aider-chat boto3 google-play-scraper
 
 cat > /etc/sudoers.d/game-factory <<'EOS'
 Defaults>gamerun umask=0007, umask_override

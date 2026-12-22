@@ -27,8 +27,8 @@ import orchestrator as o
 QUICK_KB = ReplyKeyboardMarkup(
     [
         ["💡 Ý tưởng mới", "➕ Thêm vào hàng đợi"],
-        ["📋 Bảng điều khiển", "📝 Hàng đợi"],
-        ["🚀 Autopilot", "🌐 Web Preview"],
+        ["📱 Review CH Play", "📝 Hàng đợi"],
+        ["🚀 Autopilot", "📋 Bảng điều khiển"],
     ],
     resize_keyboard=True,
 )
@@ -116,20 +116,21 @@ def main_menu_markup():
             InlineKeyboardButton("➕ Thêm vào hàng đợi", callback_data="ask:addtask"),
         ],
         [
+            InlineKeyboardButton("📱 Review CH Play", callback_data="ask:chplay"),
             ap_btn,
+        ],
+        [
             InlineKeyboardButton("📝 Hàng đợi", callback_data="act:backlog"),
-        ],
-        [
             InlineKeyboardButton("🧠 Bài học", callback_data="act:lessons"),
-            InlineKeyboardButton("🌐 Export Web", callback_data="act:web"),
-            InlineKeyboardButton("🔍 Lint docs", callback_data="act:lint"),
+            InlineKeyboardButton("🌐 Web", callback_data="act:web"),
         ],
         [
+            InlineKeyboardButton("🔍 Lint docs", callback_data="act:lint"),
             InlineKeyboardButton("💾 Backup", callback_data="act:backup"),
             InlineKeyboardButton("🔄 Sync R2", callback_data="act:syncassets"),
-            InlineKeyboardButton("🔁 Sync Git", callback_data="act:syncfactory"),
         ],
         [
+            InlineKeyboardButton("🔁 Sync Git", callback_data="act:syncfactory"),
             InlineKeyboardButton("📊 Làm mới", callback_data="act:status"),
             InlineKeyboardButton("📜 Xem Log", callback_data="act:log"),
         ],
@@ -239,7 +240,7 @@ async def _prompt_input(msg, c, mode, prompt_html, placeholder):
 
 
 async def _do_draft_gdd(msg, idea_text="", feedback=""):
-    status_msg = await msg.reply_text("🧠 Game Director đang phân tích game tham khảo, viết GDD + docs/ và lập lộ trình 10–14 task...")
+    status_msg = await msg.reply_text("🧠 Game Director đang cào review CH Play, phân tích game tham khảo, viết GDD + docs/ và lập lộ trình 10–14 task...")
     try:
         gdd_md, docs, tasks = await asyncio.to_thread(o.draft_gdd, idea_text, feedback)
         text, kb = _gdd_preview_view(gdd_md, docs, tasks)
@@ -247,6 +248,46 @@ async def _do_draft_gdd(msg, idea_text="", feedback=""):
         await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
     except Exception as e:
         await status_msg.edit_text(f"❌ Soạn GDD lỗi: {type(e).__name__}: {str(e)[:400]}")
+
+
+def _playstore_report_view(rep):
+    app_names = ", ".join(
+        f"{a['title']} ({a['score']:.1f}★)" if isinstance(a.get("score"), (int, float)) else a["title"]
+        for a in rep.get("apps", [])
+    )
+    def _bullets(items):
+        return "\n".join(f"  • {_esc(x)}" for x in items) if items else "  • (Không có)"
+    tasks = rep.get("tasks") or []
+    task_lines = "\n".join(f"  {i + 1}. <b>{_esc(t['title'])}</b>" for i, t in enumerate(tasks))
+    text = (
+        f"📱 <b>PHÂN TÍCH REVIEW CH PLAY</b>\n"
+        f"━━━━━━━━━━━━━━━\n"
+        f"🔎 <b>Game đã soi:</b> {_esc(app_names)}\n"
+        f"💬 {_esc(rep.get('summary', ''))}\n\n"
+        f"🎮 <b>Gameplay cần cải tiến:</b>\n{_bullets(rep.get('gameplay', []))}\n\n"
+        f"🎨 <b>Đồ họa cần cải tiến:</b>\n{_bullets(rep.get('graphics', []))}\n\n"
+        f"🖥️ <b>Giao diện (UI) cần cải tiến:</b>\n{_bullets(rep.get('ui', []))}\n\n"
+        f"🛠️ <b>Đề xuất task ({len(tasks)}):</b>\n{task_lines}"
+    )
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("➕ Nạp task cải tiến vào hàng đợi", callback_data="ps:queue")],
+        [
+            InlineKeyboardButton("💡 Tạo GDD mới từ báo cáo này", callback_data="ps:togdd"),
+            InlineKeyboardButton("🏠 Menu", callback_data="act:menu"),
+        ],
+    ])
+    return text[:4000], kb
+
+
+async def _do_playstore(msg, query):
+    status_msg = await msg.reply_text("📱 Đang tìm game trên CH Play, đọc review người chơi và tổng hợp điểm cải tiến...")
+    try:
+        rep = await asyncio.to_thread(o.analyze_playstore, query)
+        text, kb = _playstore_report_view(rep)
+        await status_msg.delete()
+        await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
+    except Exception as e:
+        await status_msg.edit_text(f"❌ Phân tích CH Play lỗi: {type(e).__name__}: {str(e)[:400]}")
 
 
 async def _do_add_task(msg, raw_text):
@@ -303,6 +344,17 @@ async def idea_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
             "VD: Game 2D thời xưa solo đánh quái thăng cấp qua màn",
         )
     await _do_draft_gdd(u.message, idea_text=raw)
+
+
+async def chplay_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    raw = " ".join(c.args).strip()
+    if not raw:
+        return await _prompt_input(
+            u.message, c, "chplay",
+            "📱 <b>Nhập tên game, thể loại hoặc dán link CH Play</b> để đọc review &amp; tổng hợp điểm cải tiến:",
+            "VD: Survivor.io hoặc game 2d kiếm hiệp đánh quái",
+        )
+    await _do_playstore(u.message, raw)
 
 
 async def addtask(u: Update, c: ContextTypes.DEFAULT_TYPE):
@@ -414,6 +466,12 @@ async def handle_text(u: Update, c: ContextTypes.DEFAULT_TYPE):
             "➕ <b>Nhập việc cần thêm vào hàng đợi</b> (không cần ghi tên file):",
             "VD: Giảm tốc độ đạn của boss đi 30% và thêm âm thanh",
         )
+    if text == "📱 Review CH Play":
+        return await _prompt_input(
+            u.message, c, "chplay",
+            "📱 <b>Nhập tên game, thể loại hoặc dán link CH Play</b> để đọc review &amp; tổng hợp điểm cải tiến:",
+            "VD: Survivor.io hoặc game 2d kiếm hiệp đánh quái",
+        )
     quick = {
         "📋 Bảng điều khiển": menu,
         "📝 Hàng đợi": show,
@@ -431,6 +489,8 @@ async def handle_text(u: Update, c: ContextTypes.DEFAULT_TYPE):
         return await _do_draft_gdd(u.message, feedback=text)
     if mode == "addtask":
         return await _do_add_task(u.message, text)
+    if mode == "chplay":
+        return await _do_playstore(u.message, text)
 
     await u.message.reply_text(
         "Bấm <b>💡 Ý tưởng mới</b> (lên game từ đầu đến cuối) hoặc <b>➕ Thêm vào hàng đợi</b> ở bên dưới nhé!",
@@ -466,6 +526,29 @@ async def on_callback(u: Update, c: ContextTypes.DEFAULT_TYPE):
             "➕ <b>Nhập việc cần thêm vào hàng đợi</b> (không cần ghi tên file):",
             "VD: Giảm tốc độ đạn của boss đi 30% và thêm âm thanh",
         )
+    elif data == "ask:chplay":
+        await _prompt_input(
+            msg, c, "chplay",
+            "📱 <b>Nhập tên game, thể loại hoặc dán link CH Play</b> để đọc review &amp; tổng hợp điểm cải tiến:",
+            "VD: Survivor.io hoặc game 2d kiếm hiệp đánh quái",
+        )
+    elif data == "ps:queue":
+        ok, res, _ = await asyncio.to_thread(o.queue_playstore_tasks)
+        if ok and _autopilot_on():
+            await asyncio.to_thread(_wake_autopilot)
+        await msg.reply_text(f"✅ {res}" if ok else res, reply_markup=main_menu_markup())
+    elif data == "ps:togdd":
+        rep = o.get_playstore_report()
+        if not rep:
+            await msg.reply_text("Chưa có báo cáo CH Play nào.", reply_markup=main_menu_markup())
+        else:
+            brief = (
+                f"Làm game lấy cảm hứng từ '{rep['query']}', khắc phục triệt để các điểm người chơi CH Play chê:\n"
+                f"- Gameplay: {'; '.join(rep.get('gameplay', []))}\n"
+                f"- Đồ họa: {'; '.join(rep.get('graphics', []))}\n"
+                f"- UI: {'; '.join(rep.get('ui', []))}"
+            )
+            await _do_draft_gdd(msg, idea_text=brief)
     elif data == "act:gdd_view":
         draft = o.get_pending_gdd()
         if not draft:
@@ -566,6 +649,7 @@ async def post_init(app: Application):
         BotCommand("start", "Mở bảng điều khiển & phím nhanh"),
         BotCommand("menu", "Hiện bảng điều khiển"),
         BotCommand("idea", "Nhập ý tưởng để Game Director lên lộ trình trọn bộ"),
+        BotCommand("chplay", "Đọc review CH Play & tổng hợp điểm cải tiến"),
         BotCommand("addtask", "Thêm việc mới vào hàng đợi"),
         BotCommand("backlog", "Xem hàng đợi task"),
         BotCommand("autopilot", "Bật / tắt tự động chạy hàng đợi"),
@@ -590,6 +674,7 @@ def main():
         ("start", start),
         ("menu", menu),
         ("idea", idea_cmd),
+        ("chplay", chplay_cmd),
         ("status", status),
         ("backlog", show),
         ("addtask", addtask),
