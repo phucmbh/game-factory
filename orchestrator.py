@@ -1110,6 +1110,61 @@ def get_playstore_report():
         return None
 
 
+def improve_from_playstore(focus_area):
+    """Tự đọc GDD hiện tại, tự lên CH Play đọc review game cùng thể loại, tổng hợp đúng chỗ user muốn cải tiến và tự đẩy task vào hàng đợi."""
+    gdd = read("GDD.md", 3000)
+    # Nhờ game-free rút 1 cụm từ khóa ngắn (tiếng Anh/Việt) để tìm đúng game cùng thể loại trên CH Play
+    query = focus_area
+    if gdd.strip():
+        try:
+            kw = ask(
+                "game-free",
+                "Từ bản GDD dưới đây, trả về DUY NHẤT 1 cụm từ khóa tìm kiếm ngắn (3-5 từ) trên Google Play để tìm game cùng thể loại. Không giải thích.",
+                gdd[:1500],
+            ).strip().splitlines()[0].strip('"\' ')
+            if kw:
+                query = kw
+        except Exception:
+            pass
+    apps, raw_reviews = [], ""
+    try:
+        apps, raw_reviews = fetch_playstore_reviews(query, max_apps=3, reviews_per_app=20)
+    except Exception as e:
+        print("Cào CH Play lỗi tạm:", type(e).__name__, e)
+
+    system = (
+        "Bạn là Game Product Director cho Godot 4.8.\n"
+        "Người dùng muốn cải tiến một mảng cụ thể của game hiện tại. Dựa vào GDD hiện tại, yêu cầu của người dùng "
+        "và review thực tế từ người chơi trên CH Play của các game cùng thể loại (nếu có), hãy:\n"
+        "1. Tổng hợp ngắn gọn 3-5 điểm cải tiến quan trọng nhất tập trung đúng vào chỗ người dùng yêu cầu.\n"
+        "2. Tự tạo 2-4 task code/scene cụ thể, nhỏ gọn (chỉ trong scripts/, scenes/, assets/, tests/) để xưởng thực hiện ngay.\n"
+        'Chỉ trả về JSON: {"summary": "tóm tắt 1-2 câu", "points": ["..."], "tasks": [{"title": "...", "description": "..."}]}.'
+    )
+    user = (
+        f"# GDD game hiện tại\n{gdd}\n\n"
+        f"# Người dùng muốn cải tiến ở đâu\n{focus_area}\n\n"
+        + (f"# Review thật trên CH Play (từ khóa: {query})\n{raw_reviews[:9000]}" if raw_reviews else "# (Không lấy được review CH Play, hãy phân tích dựa trên GDD và kinh nghiệm thể loại)")
+    )
+    data = parse_json(ask("game-lead", system, user))
+    points = [str(x).strip() for x in (data.get("points") or []) if str(x).strip()][:5]
+    raw_tasks = [
+        {"title": str(t["title"]).strip(), "description": str(t.get("description", "")).strip()}
+        for t in (data.get("tasks") or [])[:4]
+        if isinstance(t, dict) and str(t.get("title", "")).strip()
+    ]
+    if not raw_tasks:
+        raise ValueError("Chưa tạo được task cải tiến nào.")
+    ids = [add_task(t["title"], [], "pending", t.get("description", "")) for t in raw_tasks]
+    return {
+        "query": query,
+        "apps": [{"title": a["title"], "score": a.get("score")} for a in apps],
+        "summary": str(data.get("summary") or "").strip(),
+        "points": points,
+        "tasks": raw_tasks,
+        "ids": ids,
+    }
+
+
 def queue_playstore_tasks():
     """Đưa các task cải tiến từ báo cáo CH Play gần nhất vào hàng đợi backlog."""
     rep = get_playstore_report()

@@ -26,9 +26,9 @@ import orchestrator as o
 
 QUICK_KB = ReplyKeyboardMarkup(
     [
-        ["💡 Ý tưởng mới", "➕ Thêm vào hàng đợi"],
-        ["📱 Review CH Play", "📝 Hàng đợi"],
-        ["🚀 Autopilot", "📋 Bảng điều khiển"],
+        ["💡 Ý tưởng mới", "✨ Cải tiến game"],
+        ["📝 Hàng đợi", "🚀 Autopilot"],
+        ["🌐 Web Preview", "📋 Bảng điều khiển"],
     ],
     resize_keyboard=True,
 )
@@ -113,14 +113,14 @@ def main_menu_markup():
     rows = [
         [
             InlineKeyboardButton("💡 Ý tưởng mới", callback_data="ask:idea"),
-            InlineKeyboardButton("➕ Thêm vào hàng đợi", callback_data="ask:addtask"),
+            InlineKeyboardButton("✨ Cải tiến game", callback_data="ask:improve"),
         ],
         [
-            InlineKeyboardButton("📱 Review CH Play", callback_data="ask:chplay"),
             ap_btn,
+            InlineKeyboardButton("📝 Hàng đợi", callback_data="act:backlog"),
         ],
         [
-            InlineKeyboardButton("📝 Hàng đợi", callback_data="act:backlog"),
+            InlineKeyboardButton("➕ Thêm task lẻ", callback_data="ask:addtask"),
             InlineKeyboardButton("🧠 Bài học", callback_data="act:lessons"),
             InlineKeyboardButton("🌐 Web", callback_data="act:web"),
         ],
@@ -279,6 +279,38 @@ def _playstore_report_view(rep):
     return text[:4000], kb
 
 
+async def _do_improve(msg, focus_area):
+    status_msg = await msg.reply_text("✨ Đang tự đọc GDD, lên CH Play tổng hợp review game cùng thể loại và tự tạo task cải tiến vào hàng đợi...")
+    try:
+        res = await asyncio.to_thread(o.improve_from_playstore, focus_area)
+        if _autopilot_on():
+            await asyncio.to_thread(_wake_autopilot)
+            ap_note = "\n🚀 <i>Autopilot đang bật — các task cải tiến sẽ tự động chạy ngay!</i>"
+        else:
+            ap_note = "\n⚪ <i>Bấm 🚀 Bật Autopilot để xưởng tự chạy các task cải tiến này.</i>"
+        apps = ", ".join(
+            f"{a['title']} ({a['score']:.1f}★)" if isinstance(a.get("score"), (int, float)) else a["title"]
+            for a in res.get("apps", [])
+        ) or "tự phân tích theo GDD"
+        pts = "\n".join(f"  • {_esc(p)}" for p in res.get("points", []))
+        tlines = "\n".join(
+            f"  • <code>{_esc(tid)}</code> <b>{_esc(t['title'])}</b>"
+            for tid, t in zip(res["ids"], res["tasks"])
+        )
+        text = (
+            f"✨ <b>ĐÃ TỔNG HỢP REVIEW CH PLAY &amp; NẠP HÀNG ĐỢI</b>\n"
+            f"━━━━━━━━━━━━━━━\n"
+            f"🔎 <b>Đã soi trên CH Play:</b> {_esc(apps)}\n"
+            f"💬 {_esc(res.get('summary', ''))}\n\n"
+            f"📌 <b>Điểm cần cải tiến:</b>\n{pts}\n\n"
+            f"🗂 <b>Đã tự nạp {len(res['ids'])} task vào hàng đợi:</b>\n{tlines}{ap_note}"
+        )
+        await status_msg.delete()
+        await msg.reply_text(text[:4000], parse_mode="HTML", reply_markup=main_menu_markup())
+    except Exception as e:
+        await status_msg.edit_text(f"❌ Cải tiến game lỗi: {type(e).__name__}: {str(e)[:400]}")
+
+
 async def _do_playstore(msg, query):
     status_msg = await msg.reply_text("📱 Đang tìm game trên CH Play, đọc review người chơi và tổng hợp điểm cải tiến...")
     try:
@@ -344,6 +376,17 @@ async def idea_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
             "VD: Game 2D thời xưa solo đánh quái thăng cấp qua màn",
         )
     await _do_draft_gdd(u.message, idea_text=raw)
+
+
+async def improve_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    raw = " ".join(c.args).strip()
+    if not raw:
+        return await _prompt_input(
+            u.message, c, "improve",
+            "✨ <b>Bạn muốn cải tiến ở đâu?</b> (Xưởng sẽ tự lên CH Play đọc review game cùng thể loại, tổng hợp và tự đẩy task vào hàng đợi):",
+            "VD: Cải tiến gameplay đánh boss và giao diện HUD cho gọn",
+        )
+    await _do_improve(u.message, raw)
 
 
 async def chplay_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
@@ -460,6 +503,12 @@ async def handle_text(u: Update, c: ContextTypes.DEFAULT_TYPE):
             "💡 <b>Nhập ý tưởng game của bạn</b> (chỉ cần 1–2 câu, AI sẽ tự tham khảo game cùng thể loại và lên lộ trình trọn bộ):",
             "VD: Game 2D thời xưa solo đánh quái thăng cấp qua màn",
         )
+    if text == "✨ Cải tiến game":
+        return await _prompt_input(
+            u.message, c, "improve",
+            "✨ <b>Bạn muốn cải tiến ở đâu?</b> (Xưởng sẽ tự lên CH Play đọc review game cùng thể loại, tổng hợp và tự đẩy task vào hàng đợi):",
+            "VD: Cải tiến gameplay đánh boss và giao diện HUD cho gọn",
+        )
     if text == "➕ Thêm vào hàng đợi":
         return await _prompt_input(
             u.message, c, "addtask",
@@ -491,6 +540,8 @@ async def handle_text(u: Update, c: ContextTypes.DEFAULT_TYPE):
         return await _do_add_task(u.message, text)
     if mode == "chplay":
         return await _do_playstore(u.message, text)
+    if mode == "improve":
+        return await _do_improve(u.message, text)
 
     await u.message.reply_text(
         "Bấm <b>💡 Ý tưởng mới</b> (lên game từ đầu đến cuối) hoặc <b>➕ Thêm vào hàng đợi</b> ở bên dưới nhé!",
@@ -525,6 +576,12 @@ async def on_callback(u: Update, c: ContextTypes.DEFAULT_TYPE):
             msg, c, "addtask",
             "➕ <b>Nhập việc cần thêm vào hàng đợi</b> (không cần ghi tên file):",
             "VD: Giảm tốc độ đạn của boss đi 30% và thêm âm thanh",
+        )
+    elif data == "ask:improve":
+        await _prompt_input(
+            msg, c, "improve",
+            "✨ <b>Bạn muốn cải tiến ở đâu?</b> (Xưởng sẽ tự lên CH Play đọc review game cùng thể loại, tổng hợp và tự đẩy task vào hàng đợi):",
+            "VD: Cải tiến gameplay đánh boss và giao diện HUD cho gọn",
         )
     elif data == "ask:chplay":
         await _prompt_input(
@@ -649,8 +706,8 @@ async def post_init(app: Application):
         BotCommand("start", "Mở bảng điều khiển & phím nhanh"),
         BotCommand("menu", "Hiện bảng điều khiển"),
         BotCommand("idea", "Nhập ý tưởng để Game Director lên lộ trình trọn bộ"),
-        BotCommand("chplay", "Đọc review CH Play & tổng hợp điểm cải tiến"),
-        BotCommand("addtask", "Thêm việc mới vào hàng đợi"),
+        BotCommand("improve", "Nói chỗ cần cải tiến (tự soi CH Play & nạp hàng đợi)"),
+        BotCommand("addtask", "Thêm 1 task lẻ vào hàng đợi"),
         BotCommand("backlog", "Xem hàng đợi task"),
         BotCommand("autopilot", "Bật / tắt tự động chạy hàng đợi"),
         BotCommand("pendinglessons", "Xem & duyệt bài học mới"),
@@ -674,6 +731,7 @@ def main():
         ("start", start),
         ("menu", menu),
         ("idea", idea_cmd),
+        ("improve", improve_cmd),
         ("chplay", chplay_cmd),
         ("status", status),
         ("backlog", show),
