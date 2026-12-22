@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -34,6 +35,7 @@ load_dotenv(APP / ".env")
 REPO, DATA = APP / "workspace", APP / "data"
 BACKLOG = DATA / "backlog.json"
 GDD_PENDING = DATA / "gdd_pending.json"
+AUTOPILOT_FLAG = DATA / "autopilot.on"
 LESSONS_LEARNED = APP / "LESSONS_LEARNED.md"
 LESSONS_PENDING = DATA / "LESSONS_PENDING.md"
 LESSONS_LOCK = DATA / "lessons.lock"
@@ -920,52 +922,126 @@ def get_pending_gdd():
 
 
 def draft_gdd(idea_text="", feedback=""):
-    """Dùng group/game-lead soạn (hoặc chỉnh sửa) bản nháp GDD.md + 3-5 task đầu tiên."""
+    """Game Director (group/game-lead): phân tích game tham khảo, viết GDD.md + docs/*.md + lộ trình 10-14 task."""
     existing = get_pending_gdd() if feedback else None
     system = (
-        "Bạn là Game Designer & Tech Lead cho Godot 4.8. Hãy viết bản thiết kế game (GDD.md) ngắn gọn, rõ ràng, thực chiến "
-        "(tối đa 50 dòng, gồm 5 mục: 1. Thể loại & Màn hình, 2. Core Loop, 3. Điều khiển dùng các phím có sẵn ui_left/ui_right/ui_up/ui_down/ui_accept hoặc chuột/chạm, "
-        "4. Lộ trình 5 tính năng MVP, 5. Phong cách & Asset placeholder) và đề xuất 3-5 task code/scene đầu tiên thật nhỏ gọn, đi từ dễ đến khó.\n"
-        'Chỉ trả về JSON: {"gdd": "# GDD\\n...", "tasks": [{"title": "...", "description": "..."}]}.'
+        "Bạn là Game Director & Tech Lead cho Godot 4.8.\n"
+        "Từ ý tưởng ngắn của người dùng, hãy:\n"
+        "1. Phân tích 2-3 game nổi tiếng cùng thể loại (nêu rõ học điểm gì về core loop, combat/gameplay feel, progression).\n"
+        "2. Viết GDD.md đầy đủ, rõ ràng (Thể loại & màn hình, Game tham khảo & điểm nổi bật, Core Loop, Điều khiển dùng các phím có sẵn ui_left/ui_right/ui_up/ui_down/ui_accept hoặc chuột/chạm, Lộ trình 4 Milestone M1-M4, Phong cách & Asset placeholder).\n"
+        "3. Viết 2-3 file thiết kế chi tiết trong docs/ (ví dụ docs/gameplay.md, docs/progression.md, docs/ui_flow.md) kèm `keys` (từ khóa cách nhau dấu phẩy) và `summary` 1 dòng.\n"
+        "4. Chia TRỌN BỘ lộ trình từ đầu đến cuối gồm 10-14 task code/scene nhỏ gọn, đi tuần tự M1 -> M4 (mỗi task 1 việc rõ ràng, khả thi trong 1-2 file thuộc scripts/, scenes/, assets/, tests/; KHÔNG tạo task sửa GDD.md hay docs/).\n"
+        'Chỉ trả về JSON: {"gdd": "# GDD\\n...", "docs": [{"path": "docs/gameplay.md", "keys": "combat, enemy", "summary": "...", "content": "# ..."}], '
+        '"tasks": [{"title": "[M1] ...", "description": "..."}]}.'
     )
     if existing and feedback:
         user = (
             f"# Bản nháp GDD hiện tại\n{existing.get('gdd', '')}\n\n"
-            f"# Danh sách task hiện tại\n{json.dumps(existing.get('tasks', []), ensure_ascii=False)}\n\n"
+            f"# Các file docs hiện tại\n{json.dumps(existing.get('docs', []), ensure_ascii=False)[:4000]}\n\n"
+            f"# Danh sách task hiện tại\n{json.dumps(existing.get('tasks', []), ensure_ascii=False)[:4000]}\n\n"
             f"# Yêu cầu chỉnh sửa / bổ sung của người dùng\n{feedback}"
         )
     else:
         user = f"# Ý tưởng game của người dùng\n{idea_text}"
     data = parse_json(ask("game-lead", system, user))
     gdd_md = str(data.get("gdd") or "").strip()
+    docs = []
+    for d in (data.get("docs") or [])[:4]:
+        if not isinstance(d, dict):
+            continue
+        p = str(d.get("path", "")).strip().replace("\\", "/")
+        if not p.startswith("docs/") or not p.endswith(".md") or ".." in p or p == "docs/index.md":
+            continue
+        content = str(d.get("content", "")).strip()
+        if content:
+            docs.append({
+                "path": p,
+                "keys": str(d.get("keys", Path(p).stem)).strip(),
+                "summary": str(d.get("summary", Path(p).stem)).strip(),
+                "content": content,
+            })
     tasks = [
         {"title": str(t["title"]).strip(), "description": str(t.get("description", "")).strip()}
-        for t in (data.get("tasks") or [])[:5]
+        for t in (data.get("tasks") or [])[:15]
         if isinstance(t, dict) and str(t.get("title", "")).strip()
     ]
     if not gdd_md or not tasks:
-        raise ValueError("Model chưa trả về đầy đủ GDD và danh sách task.")
+        raise ValueError("Model chưa trả về đầy đủ GDD và lộ trình task.")
     DATA.mkdir(parents=True, exist_ok=True)
     tmp = GDD_PENDING.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"gdd": gdd_md, "tasks": tasks}, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.write_text(
+        json.dumps({"gdd": gdd_md, "docs": docs, "tasks": tasks}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     tmp.replace(GDD_PENDING)
-    return gdd_md, tasks
+    return gdd_md, docs, tasks
 
 
 def approve_gdd():
-    """Ghi GDD.md vào repo game, commit/push auto-dev và nạp toàn bộ task nháp vào backlog."""
+    """Ghi GDD.md + docs/*.md + docs/index.md vào repo game, push auto-dev và nạp toàn bộ lộ trình vào hàng đợi."""
     draft = get_pending_gdd()
     if not draft:
         return False, "Không có bản nháp GDD nào đang chờ duyệt.", []
     reset_repo()
     (REPO / "GDD.md").write_text(draft["gdd"].rstrip() + "\n", encoding="utf-8")
-    git("add", "GDD.md")
+    docs = draft.get("docs") or []
+    docs_dir = REPO / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    idx_lines = [
+        "# DOCS INDEX",
+        "<!-- Mỗi dòng: - docs/<ten>.md | keys: tu_khoa_1, tu_khoa_2 | Tóm tắt 1 dòng -->",
+    ]
+    for d in docs:
+        target = (REPO / d["path"]).resolve()
+        if not target.is_relative_to(docs_dir.resolve()):
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(d["content"].rstrip() + "\n", encoding="utf-8")
+        idx_lines.append(f"- {d['path']} | keys: {d['keys']} | {d['summary']}")
+    (docs_dir / "index.md").write_text("\n".join(idx_lines) + "\n", encoding="utf-8")
+    git("add", "GDD.md", "docs")
     if git("status", "--porcelain"):
-        git("commit", "-q", "-m", "docs: cập nhật GDD.md từ ý tưởng đã duyệt")
+        git("commit", "-q", "-m", "docs: cập nhật GDD.md và tài liệu thiết kế từ ý tưởng đã duyệt")
         git("push", "-q", "origin", BRANCH)
     ids = [add_task(t["title"], [], "pending", t.get("description", "")) for t in draft.get("tasks", [])]
     GDD_PENDING.unlink(missing_ok=True)
-    return True, f"Đã lưu GDD.md lên nhánh {BRANCH} và nạp {len(ids)} task: {', '.join(ids)}", ids
+    return True, f"Đã lưu GDD.md + {len(docs)} file docs/ lên nhánh {BRANCH} và nạp {len(ids)} task vào hàng đợi ({ids[0]}..{ids[-1]}).", ids
+
+
+def run_autopilot():
+    """Chạy nối tiếp toàn bộ task pending trong hàng đợi cho tới khi hết hoặc bị tạm dừng/blocked."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    while AUTOPILOT_FLAG.exists():
+        with backlog() as tasks:
+            nxt = next((dict(t) for t in tasks if t["status"] == "pending"), None)
+        if not nxt:
+            notify("🏁 Đã hoàn thành toàn bộ hàng đợi! Bấm 💡 Ý tưởng mới hoặc ➕ Thêm vào hàng đợi nếu muốn làm tiếp.")
+            return
+        tid = nxt["id"]
+        try:
+            run()
+        except Exception as e:
+            notify(f"⏸️ Autopilot dừng do lỗi hệ thống ở {tid}: {type(e).__name__}: {str(e)[:400]}")
+            AUTOPILOT_FLAG.unlink(missing_ok=True)
+            raise
+        with backlog() as tasks:
+            cur = next((t for t in tasks if t["id"] == tid), None)
+        if cur and cur["status"] == "blocked":
+            AUTOPILOT_FLAG.unlink(missing_ok=True)
+            notify(f"⏸️ Autopilot đã tự tạm dừng vì {tid} bị blocked. Xem lỗi để duyệt lại hoặc bỏ qua rồi bật lại 🚀 Autopilot.")
+            return
+        if cur and cur["status"] == "pending":
+            # Gateway lỗi tạm thời: đợi 60s rồi thử lại nếu vẫn bật autopilot
+            for _ in range(30):
+                if not AUTOPILOT_FLAG.exists():
+                    return
+                time.sleep(2)
+            continue
+        # Nghỉ 20s giữa 2 task để tránh rate limit
+        for _ in range(10):
+            if not AUTOPILOT_FLAG.exists():
+                return
+            time.sleep(2)
 
 
 def discard_gdd():
@@ -1031,6 +1107,8 @@ if __name__ == "__main__":
         ok, msg = sync_factory_repo()
         print(msg)
         sys.exit(0 if ok else 1)
+    elif cmd == "autopilot":
+        run_autopilot()
     else:
         try:
             run()

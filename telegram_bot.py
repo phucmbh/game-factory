@@ -1,4 +1,4 @@
-"""Bot điều khiển có giao diện thẻ HTML + nút bấm + ForceReply: chỉ trả lời đúng TELEGRAM_CHAT_ID."""
+"""Bot điều khiển có giao diện thẻ HTML + Hàng đợi Autopilot + ForceReply: chỉ trả lời đúng TELEGRAM_CHAT_ID."""
 import asyncio
 import html
 import os
@@ -26,9 +26,9 @@ import orchestrator as o
 
 QUICK_KB = ReplyKeyboardMarkup(
     [
-        ["💡 Ý tưởng mới", "➕ Thêm task"],
-        ["📋 Bảng điều khiển", "▶️ Chạy 1 task"],
-        ["📝 Backlog", "🌐 Web Preview"],
+        ["💡 Ý tưởng mới", "➕ Thêm vào hàng đợi"],
+        ["📋 Bảng điều khiển", "📝 Hàng đợi"],
+        ["🚀 Autopilot", "🌐 Web Preview"],
     ],
     resize_keyboard=True,
 )
@@ -38,35 +38,86 @@ def _esc(s):
     return html.escape(str(s or ""))
 
 
-def _is_running():
+def _is_worker_busy():
     o.DATA.mkdir(parents=True, exist_ok=True)
     lock_file = str(o.DATA / "run.lock")
     return subprocess.run(["flock", "-n", lock_file, "true"], capture_output=True).returncode != 0
 
 
+def _autopilot_on():
+    return o.AUTOPILOT_FLAG.exists()
+
+
+def _wake_autopilot():
+    """Đảm bảo tiến trình autopilot đang chạy nếu cờ AUTOPILOT_FLAG đang bật."""
+    if not _autopilot_on():
+        return False
+    if _is_worker_busy():
+        return True
+    o.DATA.mkdir(parents=True, exist_ok=True)
+    lock_file = str(o.DATA / "run.lock")
+    log_file = o.DATA / "cron.log"
+    with open(log_file, "a", encoding="utf-8") as lf:
+        subprocess.Popen(
+            ["flock", "-n", lock_file, sys.executable, str(o.APP / "orchestrator.py"), "autopilot"],
+            cwd=str(o.APP),
+            stdout=lf,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    return True
+
+
+def _start_autopilot():
+    o.DATA.mkdir(parents=True, exist_ok=True)
+    o.AUTOPILOT_FLAG.write_text("1", encoding="utf-8")
+    _wake_autopilot()
+    return "🚀 Đã BẬT Autopilot! Xưởng sẽ tự chạy nối tiếp toàn bộ hàng đợi và gửi ảnh + link chơi thử sau mỗi task."
+
+
+def _stop_autopilot():
+    o.AUTOPILOT_FLAG.unlink(missing_ok=True)
+    if _is_worker_busy():
+        return "⏸️ Đã tắt Autopilot. Xưởng sẽ dừng hẳn sau khi xong task đang chạy dở."
+    return "⏸️ Đã tắt Autopilot."
+
+
 def _dashboard_html():
-    state = "🟢 <b>Đang chạy 1 chu kỳ...</b>" if _is_running() else "⚪ <b>Đang rảnh</b>"
+    busy = _is_worker_busy()
+    ap = _autopilot_on()
+    if ap and busy:
+        state = "🟢 <b>Autopilot ĐANG CHẠY hàng đợi...</b>"
+    elif ap:
+        state = "🟡 <b>Autopilot ĐANG BẬT (chờ task mới)</b>"
+    elif busy:
+        state = "🟠 <b>Đang hoàn tất task cuối rồi dừng</b>"
+    else:
+        state = "⚪ <b>Autopilot đang tắt</b>"
     pending_gdd = o.get_pending_gdd()
-    gdd_line = "\n📝 <i>Có 1 bản nháp GDD đang chờ duyệt</i>" if pending_gdd else ""
+    gdd_line = "\n📝 <i>Có 1 bản thiết kế GDD đang chờ duyệt</i>" if pending_gdd else ""
     return (
         f"🏭 <b>XƯỞNG GAME TỰ ĐỘNG</b>\n"
         f"━━━━━━━━━━━━━━━\n"
-        f"⚙️ Máy: {state}\n"
+        f"⚙️ {state}\n"
         f"📊 {_esc(o.status())}{gdd_line}\n\n"
-        f"<i>Chọn nút bên dưới để thao tác nhanh — không cần gõ lệnh.</i>"
+        f"<i>Bấm 💡 Ý tưởng mới để AI tự phân tích game &amp; lập lộ trình từ A→Z, hoặc ➕ Thêm vào hàng đợi để bổ sung yêu cầu.</i>"
     )
 
 
 def main_menu_markup():
+    ap_btn = (
+        InlineKeyboardButton("⏸️ Tạm dừng Autopilot", callback_data="ap:stop")
+        if _autopilot_on()
+        else InlineKeyboardButton("🚀 Bật Autopilot", callback_data="ap:start")
+    )
     rows = [
         [
             InlineKeyboardButton("💡 Ý tưởng mới", callback_data="ask:idea"),
-            InlineKeyboardButton("➕ Thêm task", callback_data="ask:addtask"),
+            InlineKeyboardButton("➕ Thêm vào hàng đợi", callback_data="ask:addtask"),
         ],
         [
-            InlineKeyboardButton("▶️ Chạy 1 task", callback_data="act:run"),
-            InlineKeyboardButton("📝 Backlog", callback_data="act:backlog"),
-            InlineKeyboardButton("📊 Trạng thái", callback_data="act:status"),
+            ap_btn,
+            InlineKeyboardButton("📝 Hàng đợi", callback_data="act:backlog"),
         ],
         [
             InlineKeyboardButton("🧠 Bài học", callback_data="act:lessons"),
@@ -79,27 +130,30 @@ def main_menu_markup():
             InlineKeyboardButton("🔁 Sync Git", callback_data="act:syncfactory"),
         ],
         [
+            InlineKeyboardButton("📊 Làm mới", callback_data="act:status"),
             InlineKeyboardButton("📜 Xem Log", callback_data="act:log"),
         ],
     ]
     if o.get_pending_gdd():
-        rows.insert(0, [InlineKeyboardButton("📄 Xem bản nháp GDD chờ duyệt", callback_data="act:gdd_view")])
+        rows.insert(0, [InlineKeyboardButton("📄 Xem bản thiết kế GDD chờ duyệt", callback_data="act:gdd_view")])
     return InlineKeyboardMarkup(rows)
 
 
-def _gdd_preview_view(gdd_md, tasks):
+def _gdd_preview_view(gdd_md, docs, tasks):
+    doc_names = ", ".join(d["path"] for d in (docs or [])) or "chưa có"
     task_lines = "\n".join(f"  {i + 1}. <b>{_esc(t['title'])}</b>" for i, t in enumerate(tasks))
-    gdd_trim = gdd_md[:2400] + ("\n..." if len(gdd_md) > 2400 else "")
+    gdd_trim = gdd_md[:2000] + ("\n..." if len(gdd_md) > 2000 else "")
     text = (
-        f"📄 <b>BẢN NHÁP GDD.md</b>\n"
+        f"📄 <b>BẢN THIẾT KẾ GAME (GDD + DOCS)</b>\n"
         f"━━━━━━━━━━━━━━━\n"
-        f"<pre>{_esc(gdd_trim)}</pre>\n\n"
-        f"🗂 <b>Task khởi đầu ({len(tasks)}):</b>\n{task_lines}"
+        f"<pre>{_esc(gdd_trim)}</pre>\n"
+        f"📚 <b>Tài liệu phụ:</b> <code>{_esc(doc_names)}</code>\n\n"
+        f"🗂 <b>Lộ trình tự động ({len(tasks)} task):</b>\n{task_lines}"
     )
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("✅ Duyệt GDD & Nạp Task", callback_data="gdd:approve")],
+        [InlineKeyboardButton("✅ Duyệt & Tự chạy toàn bộ hàng đợi", callback_data="gdd:approve")],
         [
-            InlineKeyboardButton("✏️ Sửa / Bổ sung", callback_data="ask:idea_edit"),
+            InlineKeyboardButton("✏️ Sửa / Bổ sung ý tưởng", callback_data="ask:idea_edit"),
             InlineKeyboardButton("❌ Hủy nháp", callback_data="gdd:discard"),
         ],
     ])
@@ -113,11 +167,11 @@ def _backlog_view():
         kb = InlineKeyboardMarkup([
             [
                 InlineKeyboardButton("💡 Ý tưởng mới", callback_data="ask:idea"),
-                InlineKeyboardButton("➕ Thêm task", callback_data="ask:addtask"),
+                InlineKeyboardButton("➕ Thêm vào hàng đợi", callback_data="ask:addtask"),
             ],
             [InlineKeyboardButton("🏠 Bảng điều khiển", callback_data="act:menu")],
         ])
-        return "📭 <b>Không còn task mở nào.</b>\nBấm <b>➕ Thêm task</b> hoặc <b>💡 Ý tưởng mới</b> để bắt đầu.", kb
+        return "📭 <b>Hàng đợi đang trống.</b>\nBấm <b>💡 Ý tưởng mới</b> hoặc <b>➕ Thêm vào hàng đợi</b> để bắt đầu.", kb
     badge = {"pending": "⏳", "proposed": "💡", "blocked": "⛔"}
     lines = [
         f"{badge.get(t['status'], '•')} <code>{_esc(t['id'])}</code> [{_esc(t['status'])}] {_esc(t['title'])}"
@@ -133,15 +187,20 @@ def _backlog_view():
             ])
         if len(rows) >= 8:
             break
+    ap_btn = (
+        InlineKeyboardButton("⏸️ Tạm dừng Autopilot", callback_data="ap:stop")
+        if _autopilot_on()
+        else InlineKeyboardButton("🚀 Bật Autopilot", callback_data="ap:start")
+    )
     rows.append([
-        InlineKeyboardButton("➕ Thêm task", callback_data="ask:addtask"),
-        InlineKeyboardButton("▶️ Chạy 1 task", callback_data="act:run"),
+        InlineKeyboardButton("➕ Thêm vào hàng đợi", callback_data="ask:addtask"),
+        ap_btn,
     ])
     rows.append([
         InlineKeyboardButton("🔄 Làm mới", callback_data="act:backlog"),
         InlineKeyboardButton("🏠 Menu", callback_data="act:menu"),
     ])
-    header = f"📝 <b>DANH SÁCH TASK MỞ ({len(open_tasks)})</b>\n━━━━━━━━━━━━━━━\n"
+    header = f"📝 <b>HÀNG ĐỢI TASK ({len(open_tasks)})</b>\n━━━━━━━━━━━━━━━\n"
     return (header + "\n".join(lines))[:4000], InlineKeyboardMarkup(rows)
 
 
@@ -170,25 +229,6 @@ def _lessons_view():
     return (header + "\n\n".join(lines))[:4000], InlineKeyboardMarkup(rows)
 
 
-def _trigger_run():
-    """Chạy 1 chu kỳ orchestrator.py run có khóa flock -n (không chặn bot)."""
-    o.DATA.mkdir(parents=True, exist_ok=True)
-    lock_file = str(o.DATA / "run.lock")
-    log_file = o.DATA / "cron.log"
-    check = subprocess.run(["flock", "-n", lock_file, "true"], capture_output=True)
-    if check.returncode != 0:
-        return False, "⏳ Đang có 1 chu kỳ chạy sẵn rồi, vui lòng đợi xong."
-    with open(log_file, "a", encoding="utf-8") as lf:
-        subprocess.Popen(
-            ["flock", "-n", lock_file, sys.executable, str(o.APP / "orchestrator.py"), "run"],
-            cwd=str(o.APP),
-            stdout=lf,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    return True, "🚀 Đã kích chạy 1 chu kỳ! Kết quả (kèm ảnh + link Web) sẽ tự báo về Telegram khi xong."
-
-
 async def _prompt_input(msg, c, mode, prompt_html, placeholder):
     c.user_data["awaiting"] = mode
     await msg.reply_text(
@@ -199,10 +239,10 @@ async def _prompt_input(msg, c, mode, prompt_html, placeholder):
 
 
 async def _do_draft_gdd(msg, idea_text="", feedback=""):
-    status_msg = await msg.reply_text("🧠 Đang soạn bản thiết kế GDD.md & chia task đầu tiên...")
+    status_msg = await msg.reply_text("🧠 Game Director đang phân tích game tham khảo, viết GDD + docs/ và lập lộ trình 10–14 task...")
     try:
-        gdd_md, tasks = await asyncio.to_thread(o.draft_gdd, idea_text, feedback)
-        text, kb = _gdd_preview_view(gdd_md, tasks)
+        gdd_md, docs, tasks = await asyncio.to_thread(o.draft_gdd, idea_text, feedback)
+        text, kb = _gdd_preview_view(gdd_md, docs, tasks)
         await status_msg.delete()
         await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
     except Exception as e:
@@ -212,15 +252,23 @@ async def _do_draft_gdd(msg, idea_text="", feedback=""):
 async def _do_add_task(msg, raw_text):
     title, _, files = raw_text.partition("|")
     if not title.strip():
-        return await msg.reply_text("Vui lòng nhập mô tả task cần làm.")
+        return await msg.reply_text("Vui lòng nhập mô tả việc cần làm.")
     tid = o.add_task(title.strip(), [f.strip() for f in files.split(",") if f.strip()])
-    kb = InlineKeyboardMarkup([[
-        InlineKeyboardButton("▶️ Chạy ngay", callback_data="act:run"),
-        InlineKeyboardButton("➕ Thêm task nữa", callback_data="ask:addtask"),
-        InlineKeyboardButton("📝 Backlog", callback_data="act:backlog"),
-    ]])
+    if _autopilot_on():
+        await asyncio.to_thread(_wake_autopilot)
+        note = "\n🚀 <i>Autopilot đang bật — task sẽ tự động chạy theo hàng đợi.</i>"
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("➕ Thêm task nữa", callback_data="ask:addtask"),
+            InlineKeyboardButton("📝 Xem hàng đợi", callback_data="act:backlog"),
+        ]])
+    else:
+        note = "\n⚪ <i>Autopilot đang tắt — bấm 🚀 Bật Autopilot để xưởng tự chạy hàng đợi.</i>"
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("🚀 Bật Autopilot ngay", callback_data="ap:start"),
+            InlineKeyboardButton("➕ Thêm task nữa", callback_data="ask:addtask"),
+        ]])
     await msg.reply_text(
-        f"✅ Đã thêm <code>{_esc(tid)}</code>: <b>{_esc(title.strip())}</b>",
+        f"✅ Đã đưa vào hàng đợi <code>{_esc(tid)}</code>: <b>{_esc(title.strip())}</b>{note}",
         parse_mode="HTML",
         reply_markup=kb,
     )
@@ -251,8 +299,8 @@ async def idea_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     if not raw:
         return await _prompt_input(
             u.message, c, "idea",
-            "💡 <b>Nhập ý tưởng game của bạn</b> (1–3 câu mô tả thể loại, cách chơi, phong cách):",
-            "VD: Game 2D bắn máy bay dọc, ăn xu nâng cấp súng...",
+            "💡 <b>Nhập ý tưởng game của bạn</b> (chỉ cần 1–2 câu, AI sẽ tự tham khảo game cùng thể loại và lên lộ trình trọn bộ):",
+            "VD: Game 2D thời xưa solo đánh quái thăng cấp qua màn",
         )
     await _do_draft_gdd(u.message, idea_text=raw)
 
@@ -262,15 +310,22 @@ async def addtask(u: Update, c: ContextTypes.DEFAULT_TYPE):
     if not raw:
         return await _prompt_input(
             u.message, c, "addtask",
-            "➕ <b>Nhập mô tả task cần làm</b> (không cần ghi tên file):",
-            "VD: Thêm thanh máu và điểm số ở góc trên màn hình",
+            "➕ <b>Nhập việc cần thêm vào hàng đợi</b> (không cần ghi tên file):",
+            "VD: Giảm tốc độ đạn của boss đi 30% và thêm âm thanh",
         )
     await _do_add_task(u.message, raw)
 
 
+async def autopilot_toggle_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    msg = await asyncio.to_thread(_stop_autopilot if _autopilot_on() else _start_autopilot)
+    await u.message.reply_text(msg, reply_markup=main_menu_markup())
+
+
 async def approve(u: Update, c: ContextTypes.DEFAULT_TYPE):
     ok = bool(c.args) and o.set_status(c.args[0].upper(), "pending")
-    await u.message.reply_text("✅ OK" if ok else "Cú pháp: /approve T001")
+    if ok and _autopilot_on():
+        await asyncio.to_thread(_wake_autopilot)
+    await u.message.reply_text("✅ Đã đưa vào hàng đợi." if ok else "Cú pháp: /approve T001")
 
 
 async def reject(u: Update, c: ContextTypes.DEFAULT_TYPE):
@@ -297,11 +352,6 @@ async def rejectlesson(u: Update, c: ContextTypes.DEFAULT_TYPE):
     if not c.args:
         return await u.message.reply_text("Cú pháp: /rejectlesson P1A2B3")
     _, msg = o.reject_pending(c.args[0], o.LESSONS_PENDING, o.LESSONS_LOCK)
-    await u.message.reply_text(msg)
-
-
-async def run_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
-    _, msg = await asyncio.to_thread(_trigger_run)
     await u.message.reply_text(msg)
 
 
@@ -355,21 +405,19 @@ async def handle_text(u: Update, c: ContextTypes.DEFAULT_TYPE):
     if text == "💡 Ý tưởng mới":
         return await _prompt_input(
             u.message, c, "idea",
-            "💡 <b>Nhập ý tưởng game của bạn</b> (1–3 câu mô tả thể loại, cách chơi, phong cách):",
-            "VD: Game 2D bắn máy bay dọc, ăn xu nâng cấp súng...",
+            "💡 <b>Nhập ý tưởng game của bạn</b> (chỉ cần 1–2 câu, AI sẽ tự tham khảo game cùng thể loại và lên lộ trình trọn bộ):",
+            "VD: Game 2D thời xưa solo đánh quái thăng cấp qua màn",
         )
-    if text == "➕ Thêm task":
+    if text == "➕ Thêm vào hàng đợi":
         return await _prompt_input(
             u.message, c, "addtask",
-            "➕ <b>Nhập mô tả task cần làm</b> (không cần ghi tên file):",
-            "VD: Thêm thanh máu và điểm số ở góc trên màn hình",
+            "➕ <b>Nhập việc cần thêm vào hàng đợi</b> (không cần ghi tên file):",
+            "VD: Giảm tốc độ đạn của boss đi 30% và thêm âm thanh",
         )
     quick = {
         "📋 Bảng điều khiển": menu,
-        "📊 Trạng thái": status,
-        "📝 Backlog": show,
-        "▶️ Chạy 1 task": run_cmd,
-        "🧠 Bài học": pendinglessons,
+        "📝 Hàng đợi": show,
+        "🚀 Autopilot": autopilot_toggle_cmd,
         "🌐 Web Preview": web,
     }
     if text in quick:
@@ -385,7 +433,7 @@ async def handle_text(u: Update, c: ContextTypes.DEFAULT_TYPE):
         return await _do_add_task(u.message, text)
 
     await u.message.reply_text(
-        "Bấm nút trên bảng điều khiển bên dưới (ví dụ <b>💡 Ý tưởng mới</b> hoặc <b>➕ Thêm task</b>) để bắt đầu nhé!",
+        "Bấm <b>💡 Ý tưởng mới</b> (lên game từ đầu đến cuối) hoặc <b>➕ Thêm vào hàng đợi</b> ở bên dưới nhé!",
         parse_mode="HTML",
         reply_markup=main_menu_markup(),
     )
@@ -403,38 +451,44 @@ async def on_callback(u: Update, c: ContextTypes.DEFAULT_TYPE):
     if data == "ask:idea":
         await _prompt_input(
             msg, c, "idea",
-            "💡 <b>Nhập ý tưởng game của bạn</b> (1–3 câu mô tả thể loại, cách chơi, phong cách):",
-            "VD: Game 2D bắn máy bay dọc, ăn xu nâng cấp súng...",
+            "💡 <b>Nhập ý tưởng game của bạn</b> (chỉ cần 1–2 câu, AI sẽ tự tham khảo game cùng thể loại và lên lộ trình trọn bộ):",
+            "VD: Game 2D thời xưa solo đánh quái thăng cấp qua màn",
         )
     elif data == "ask:idea_edit":
         await _prompt_input(
             msg, c, "idea_edit",
-            "✏️ <b>Nhập nội dung muốn sửa / bổ sung vào GDD:</b>",
-            "VD: Đổi sang màn hình ngang, thêm chế độ 2 mạng...",
+            "✏️ <b>Nhập nội dung muốn sửa / bổ sung vào bản thiết kế:</b>",
+            "VD: Thêm vũ khí cung tên và boss rồng ở màn 3...",
         )
     elif data == "ask:addtask":
         await _prompt_input(
             msg, c, "addtask",
-            "➕ <b>Nhập mô tả task cần làm</b> (không cần ghi tên file):",
-            "VD: Thêm thanh máu và điểm số ở góc trên màn hình",
+            "➕ <b>Nhập việc cần thêm vào hàng đợi</b> (không cần ghi tên file):",
+            "VD: Giảm tốc độ đạn của boss đi 30% và thêm âm thanh",
         )
     elif data == "act:gdd_view":
         draft = o.get_pending_gdd()
         if not draft:
-            await msg.reply_text("Không có bản nháp GDD nào đang chờ duyệt.", reply_markup=main_menu_markup())
+            await msg.reply_text("Không có bản thiết kế GDD nào đang chờ duyệt.", reply_markup=main_menu_markup())
         else:
-            text, kb = _gdd_preview_view(draft["gdd"], draft["tasks"])
+            text, kb = _gdd_preview_view(draft["gdd"], draft.get("docs", []), draft["tasks"])
             await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
     elif data == "gdd:approve":
         ok, res, _ = await asyncio.to_thread(o.approve_gdd)
-        kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton("▶️ Chạy task đầu tiên ngay", callback_data="act:run"),
-            InlineKeyboardButton("📝 Xem Backlog", callback_data="act:backlog"),
-        ]]) if ok else main_menu_markup()
-        await msg.reply_text(f"✅ {res}" if ok else res, reply_markup=kb)
+        if ok:
+            ap_msg = await asyncio.to_thread(_start_autopilot)
+            await msg.reply_text(f"✅ {res}\n\n{ap_msg}", reply_markup=main_menu_markup())
+        else:
+            await msg.reply_text(res, reply_markup=main_menu_markup())
     elif data == "gdd:discard":
         o.discard_gdd()
         await msg.reply_text("🗑️ Đã hủy bản nháp GDD.", reply_markup=main_menu_markup())
+    elif data == "ap:start":
+        res = await asyncio.to_thread(_start_autopilot)
+        await msg.reply_text(res, reply_markup=main_menu_markup())
+    elif data == "ap:stop":
+        res = await asyncio.to_thread(_stop_autopilot)
+        await msg.reply_text(res, reply_markup=main_menu_markup())
     elif data in ("act:menu", "act:status"):
         await msg.reply_text(_dashboard_html(), parse_mode="HTML", reply_markup=main_menu_markup())
     elif data == "act:backlog":
@@ -443,9 +497,6 @@ async def on_callback(u: Update, c: ContextTypes.DEFAULT_TYPE):
     elif data == "act:lessons":
         text, kb = _lessons_view()
         await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
-    elif data == "act:run":
-        _, res = await asyncio.to_thread(_trigger_run)
-        await msg.reply_text(res)
     elif data == "act:log":
         p = o.DATA / "cron.log"
         text = p.read_text(encoding="utf-8", errors="replace")[-3500:] if p.exists() else ""
@@ -482,7 +533,9 @@ async def on_callback(u: Update, c: ContextTypes.DEFAULT_TYPE):
     elif data.startswith("task_ok:"):
         tid = data.split(":", 1)[1]
         ok = o.set_status(tid, "pending")
-        await msg.reply_text(f"✅ Đã duyệt {tid} -> pending." if ok else f"Không tìm thấy {tid}.")
+        if ok and _autopilot_on():
+            await asyncio.to_thread(_wake_autopilot)
+        await msg.reply_text(f"✅ Đã đưa {tid} vào hàng đợi." if ok else f"Không tìm thấy {tid}.")
         text, kb = _backlog_view()
         await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
     elif data.startswith("task_no:"):
@@ -512,10 +565,10 @@ async def post_init(app: Application):
     await app.bot.set_my_commands([
         BotCommand("start", "Mở bảng điều khiển & phím nhanh"),
         BotCommand("menu", "Hiện bảng điều khiển"),
-        BotCommand("idea", "Nhập ý tưởng để AI tự viết GDD & task"),
-        BotCommand("addtask", "Thêm task mới (chỉ cần mô tả)"),
-        BotCommand("backlog", "Xem task mở & duyệt nhanh"),
-        BotCommand("run", "Chạy ngay 1 chu kỳ"),
+        BotCommand("idea", "Nhập ý tưởng để Game Director lên lộ trình trọn bộ"),
+        BotCommand("addtask", "Thêm việc mới vào hàng đợi"),
+        BotCommand("backlog", "Xem hàng đợi task"),
+        BotCommand("autopilot", "Bật / tắt tự động chạy hàng đợi"),
         BotCommand("pendinglessons", "Xem & duyệt bài học mới"),
         BotCommand("web", "Export bản chơi thử HTML5"),
         BotCommand("lint", "Kiểm tra tài liệu docs/ & ASSETS.md"),
@@ -540,9 +593,9 @@ def main():
         ("status", status),
         ("backlog", show),
         ("addtask", addtask),
+        ("autopilot", autopilot_toggle_cmd),
         ("approve", approve),
         ("reject", reject),
-        ("run", run_cmd),
         ("pendinglessons", pendinglessons),
         ("approvelesson", approvelesson),
         ("rejectlesson", rejectlesson),
