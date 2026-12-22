@@ -660,7 +660,10 @@ def work_aider(task, error_log, group, lessons, generated=()):
             raise requests.RequestException(output[-400:])
         raise ValueError(f"Aider thoát mã {p.returncode}: {output[-800:]}")
     validate_changes(generated=gen)
-    return f"Aider ({group}) đã cập nhật {len([f for f in changed_files() if f not in gen])} file."
+    edited = [f for f in changed_files() if f not in gen]
+    if not edited:
+        raise ValueError(f"Aider chưa tạo/sửa file nào. Output cuối:\n{output[-500:]}")
+    return f"Aider ({group}) đã cập nhật {len(edited)} file."
 
 
 def work(task, error_log, group, generated=()):
