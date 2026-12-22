@@ -798,6 +798,36 @@ def init(url):
     print("Đã sẵn sàng. Sửa GDD.md rồi thêm task.")
 
 
+def sync_factory_repo(commit_msg=None):
+    """Đồng bộ LESSONS_LEARNED.md và mã nguồn xưởng với repo game-factory."""
+    if not (APP / ".git").exists():
+        return False, "Thư mục xưởng chưa nối git."
+
+    def _app_git(*args):
+        return subprocess.run(
+            ["git", "-C", str(APP), *args],
+            check=True, text=True, capture_output=True, timeout=120,
+        ).stdout.strip()
+
+    branch = os.environ.get("GF_FACTORY_BRANCH", "main").strip() or "main"
+    pushed = False
+    try:
+        if _app_git("status", "--porcelain", "--", "LESSONS_LEARNED.md"):
+            _app_git("add", "LESSONS_LEARNED.md")
+            _app_git("commit", "-q", "-m", commit_msg or "chore: cập nhật LESSONS_LEARNED.md")
+        _app_git("pull", "--rebase", "--autostash", "-q", "origin", branch)
+        ahead = _app_git("rev-list", "--count", f"origin/{branch}..HEAD")
+        if int(ahead or 0) > 0:
+            _app_git("push", "-q", "origin", branch)
+            pushed = True
+        head = _app_git("rev-parse", "--short", "HEAD")
+        action = "đã đẩy cập nhật mới lên GitHub" if pushed else "đã đồng bộ mới nhất từ GitHub"
+        return True, f"Factory repo ({branch}@{head}): {action}."
+    except subprocess.CalledProcessError as e:
+        err = (e.stderr or e.stdout or str(e)).strip()[-400:]
+        return False, f"Đồng bộ factory repo lỗi: {err}"
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     if cmd == "init":
@@ -820,6 +850,10 @@ if __name__ == "__main__":
     elif cmd == "sync-assets":
         _, _, msg = sync_assets_now()
         print(msg)
+    elif cmd == "sync-factory":
+        ok, msg = sync_factory_repo()
+        print(msg)
+        sys.exit(0 if ok else 1)
     else:
         try:
             run()

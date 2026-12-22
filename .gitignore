@@ -8,4 +8,5 @@ __pycache__/
 data/
 workspace/
 cc0-library/
+venv/
 .vscode

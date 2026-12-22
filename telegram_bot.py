@@ -52,7 +52,10 @@ async def pendinglessons(u, c):
 async def approvelesson(u, c):
     if not c.args:
         return await u.message.reply_text("Cú pháp: /approvelesson P1A2B3")
-    _, msg = o.approve_pending(c.args[0], o.LESSONS_PENDING, o.LESSONS_LEARNED, o.LESSONS_LOCK)
+    ok, msg = o.approve_pending(c.args[0], o.LESSONS_PENDING, o.LESSONS_LEARNED, o.LESSONS_LOCK)
+    if ok:
+        _, sync_msg = await asyncio.to_thread(o.sync_factory_repo, f"lesson: {msg}")
+        msg = f"{msg}\n{sync_msg}"
     await u.message.reply_text(msg)
 
 
@@ -102,6 +105,12 @@ async def syncassets(u, c):
     await u.message.reply_text(msg)
 
 
+async def syncfactory(u, c):
+    await u.message.reply_text("Đang đồng bộ mã nguồn xưởng & LESSONS_LEARNED.md với GitHub...")
+    _, msg = await asyncio.to_thread(o.sync_factory_repo)
+    await u.message.reply_text(msg)
+
+
 def main():
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
@@ -122,6 +131,7 @@ def main():
         ("web", web),
         ("backup", backup),
         ("syncassets", syncassets),
+        ("syncfactory", syncfactory),
         ("log", log),
     ]:
         app.add_handler(CommandHandler(name, fn, filters=only_me))
