@@ -416,10 +416,13 @@ def safe_path(rel):
 
 
 def changed_files():
-    out = git("status", "--porcelain", "-uall")
+    out = subprocess.run(
+        ["git", "-C", str(REPO), "status", "--porcelain", "-uall"],
+        check=True, capture_output=True, text=True, timeout=300,
+    ).stdout
     paths = []
     for line in out.splitlines():
-        if not line.strip():
+        if len(line) < 4:
             continue
         rel = line[3:].strip()
         if " -> " in rel:
