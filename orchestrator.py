@@ -15,6 +15,7 @@ from core.config import (
     DATA,
     ENABLE_REVIEW,
     ENABLE_WEB_EXPORT,
+    LAST_TESTED_COMMIT,
     LESSONS_LEARNED,
     LESSONS_LOCK,
     LESSONS_PENDING,
@@ -130,7 +131,10 @@ def run():
         reset_repo()
         return notify(f"{task['id']}: push lỗi, task vẫn pending.\n{e.stderr[-500:]}")
     set_status(task["id"], "done")
-    commit_short = git("rev-parse", "--short", "HEAD")
+    commit_full = git("rev-parse", "HEAD")
+    commit_short = commit_full[:7]
+    DATA.mkdir(parents=True, exist_ok=True)
+    LAST_TESTED_COMMIT.write_text(commit_full, encoding="utf-8")
     diff_text = git("show", "--stat", "-p", "HEAD")[:8000]
     try:
         note = ask("game-free", "Tóm tắt thành 3 gạch đầu dòng tiếng Việt.", diff_text)
@@ -156,6 +160,41 @@ def run():
         f"Commit {commit_short}\n{note}{lesson_msg}{web_msg}",
         photo=photo,
     )
+
+
+def test_and_preview(only_if_new=False):
+    """Kéo nhánh auto-dev, chạy Godot Quality Gate + unit test, chụp ảnh, export Web và gửi Telegram."""
+    if not (REPO / ".git").exists():
+        return False, "Chưa init repo game trong workspace."
+    if only_if_new:
+        remote = git("ls-remote", "origin", f"refs/heads/{BRANCH}")
+        remote_sha = remote.split()[0] if remote else ""
+        last_sha = LAST_TESTED_COMMIT.read_text(encoding="utf-8").strip() if LAST_TESTED_COMMIT.exists() else ""
+        if not remote_sha or remote_sha == last_sha:
+            return True, "Không có commit mới."
+    reset_repo()
+    commit_full = git("rev-parse", "HEAD")
+    commit_short = commit_full[:7]
+    subject = git("log", "-1", "--pretty=%s")
+    DATA.mkdir(parents=True, exist_ok=True)
+    LAST_TESTED_COMMIT.write_text(commit_full, encoding="utf-8")
+
+    generate(REPO)
+    ok, log = quality_gate()
+    if not ok:
+        msg = f"❌ TEST FAIL ({commit_short}) {subject}\n{log[-1500:]}"
+        notify(msg)
+        return False, msg
+
+    photo = capture_screenshot()
+    web_msg = ""
+    if ENABLE_WEB_EXPORT:
+        ok_web, web_info = export_web(commit_short)
+        if ok_web and WEB_URL:
+            web_msg = f"\n🎮 Chơi thử Web: {web_info}"
+    msg = f"✅ TEST PASS ({commit_short}) {subject}{web_msg}"
+    notify(msg, photo=photo)
+    return True, msg
 
 
 def run_autopilot():
@@ -217,6 +256,11 @@ if __name__ == "__main__":
     elif cmd == "sync-factory":
         ok, msg = sync_factory_repo()
         print(msg)
+        sys.exit(0 if ok else 1)
+    elif cmd == "test":
+        ok, msg = test_and_preview(only_if_new=("--if-changed" in sys.argv[2:]))
+        if msg != "Không có commit mới.":
+            print(msg)
         sys.exit(0 if ok else 1)
     elif cmd == "autopilot":
         run_autopilot()

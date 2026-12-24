@@ -114,17 +114,17 @@ def main_menu_markup():
         ],
         [
             InlineKeyboardButton("➕ Thêm task lẻ", callback_data="ask:addtask"),
-            InlineKeyboardButton("🧠 Bài học", callback_data="act:lessons"),
+            InlineKeyboardButton("🧪 Test & Preview", callback_data="act:test"),
             InlineKeyboardButton("🌐 Web", callback_data="act:web"),
         ],
         [
+            InlineKeyboardButton("🧠 Bài học", callback_data="act:lessons"),
             InlineKeyboardButton("🔍 Lint docs", callback_data="act:lint"),
             InlineKeyboardButton("💾 Backup", callback_data="act:backup"),
-            InlineKeyboardButton("🔄 Sync R2", callback_data="act:syncassets"),
         ],
         [
+            InlineKeyboardButton("🔄 Sync R2", callback_data="act:syncassets"),
             InlineKeyboardButton("🔁 Sync Git", callback_data="act:syncfactory"),
-            InlineKeyboardButton("📊 Làm mới", callback_data="act:status"),
             InlineKeyboardButton("📜 Xem Log", callback_data="act:log"),
         ],
     ]

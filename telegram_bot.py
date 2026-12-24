@@ -198,6 +198,11 @@ async def lint(u: Update, c: ContextTypes.DEFAULT_TYPE):
     await u.message.reply_text(report[-4000:])
 
 
+async def test_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    await u.message.reply_text("🧪 Đang kéo code mới nhất từ auto-dev, chạy Godot Quality Gate, chụp ảnh & export Web...")
+    await asyncio.to_thread(o.test_and_preview, False)
+
+
 async def web(u: Update, c: ContextTypes.DEFAULT_TYPE):
     await u.message.reply_text("🌐 Đang export bản Web (HTML5)...")
     tag = ""
@@ -348,6 +353,9 @@ async def on_callback(u: Update, c: ContextTypes.DEFAULT_TYPE):
     elif data == "act:lint":
         await msg.reply_text("🔍 Đang kiểm tra tài liệu...")
         await msg.reply_text((await asyncio.to_thread(o.lint_docs))[-4000:])
+    elif data == "act:test":
+        await msg.reply_text("🧪 Đang kéo code mới nhất từ auto-dev, chạy Godot Quality Gate, chụp ảnh & export Web...")
+        await asyncio.to_thread(o.test_and_preview, False)
     elif data == "act:web":
         await msg.reply_text("🌐 Đang export bản Web (HTML5)...")
         tag = ""
@@ -413,6 +421,7 @@ async def post_init(app: Application):
         BotCommand("addtask", "Thêm 1 task lẻ vào hàng đợi"),
         BotCommand("backlog", "Xem hàng đợi task"),
         BotCommand("autopilot", "Bật / tắt tự động chạy hàng đợi"),
+        BotCommand("test", "Test & Export Web bản mới nhất trên auto-dev"),
         BotCommand("pendinglessons", "Xem & duyệt bài học mới"),
         BotCommand("web", "Export bản chơi thử HTML5"),
         BotCommand("lint", "Kiểm tra tài liệu docs/ & ASSETS.md"),
@@ -435,7 +444,7 @@ def main():
         ("chplay", chplay_cmd), ("status", status), ("backlog", show), ("addtask", addtask),
         ("autopilot", autopilot_toggle_cmd), ("approve", approve), ("reject", reject),
         ("pendinglessons", pendinglessons), ("approvelesson", approvelesson),
-        ("rejectlesson", rejectlesson), ("lint", lint), ("web", web), ("backup", backup),
+        ("rejectlesson", rejectlesson), ("lint", lint), ("test", test_cmd), ("web", web), ("backup", backup),
         ("syncassets", syncassets), ("syncfactory", syncfactory), ("log", log),
     ]:
         app.add_handler(CommandHandler(name, fn, filters=only_me))
