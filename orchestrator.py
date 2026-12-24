@@ -26,9 +26,12 @@ from core.docs_wiki import lint_docs
 from core.game_director import (
     analyze_playstore,
     approve_gdd,
+    approve_improve,
     discard_gdd,
+    discard_improve,
     draft_gdd,
     get_pending_gdd,
+    get_pending_improve,
     get_playstore_report,
     improve_from_playstore,
     queue_playstore_tasks,

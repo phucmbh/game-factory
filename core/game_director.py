@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from core.config import BRANCH, DATA, GDD_PENDING, PLAYSTORE_REPORT, REPO
+from core.config import BRANCH, DATA, GDD_PENDING, IMPROVE_PENDING, PLAYSTORE_REPORT, REPO
 from core.infra import ask, git, parse_json, read, reset_repo
 from core.playstore_research import fetch_playstore_reviews
 from core.state import add_task
@@ -122,39 +122,59 @@ def discard_gdd():
     return False
 
 
-def improve_from_playstore(focus_area):
-    """Tự đọc GDD hiện tại, tự lên CH Play đọc review game cùng thể loại, tổng hợp đúng chỗ user muốn cải tiến và tự đẩy task vào hàng đợi."""
-    gdd = read("GDD.md", 3000)
-    query = focus_area
-    if gdd.strip():
-        try:
-            kw = ask(
-                "game-free",
-                "Từ bản GDD dưới đây, trả về DUY NHẤT 1 cụm từ khóa tìm kiếm ngắn (3-5 từ) trên Google Play để tìm game cùng thể loại. Không giải thích.",
-                gdd[:1500],
-            ).strip().splitlines()[0].strip('"\' ')
-            if kw:
-                query = kw
-        except Exception:
-            pass
-    apps, raw_reviews = [], ""
+def get_pending_improve():
+    if not IMPROVE_PENDING.exists():
+        return None
     try:
-        apps, raw_reviews = fetch_playstore_reviews(query, max_apps=3, reviews_per_app=20)
-    except Exception as e:
-        print("Cào CH Play lỗi tạm:", type(e).__name__, e)
+        return json.loads(IMPROVE_PENDING.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def improve_from_playstore(focus_area="", feedback=""):
+    """Tự đọc GDD + cào review CH Play, soạn bản nháp cải tiến gửi Telegram duyệt (chưa nạp hàng đợi)."""
+    existing = get_pending_improve() if feedback else None
+    gdd = read("GDD.md", 3000)
+    if existing and feedback:
+        query = existing.get("query", "")
+        apps = existing.get("apps", [])
+        user = (
+            f"# GDD game hiện tại\n{gdd}\n\n"
+            f"# Bản nháp cải tiến hiện tại\n{json.dumps(existing, ensure_ascii=False)[:5000]}\n\n"
+            f"# Yêu cầu chỉnh sửa / bổ sung của người dùng\n{feedback}"
+        )
+    else:
+        query = focus_area
+        if gdd.strip():
+            try:
+                kw = ask(
+                    "game-free",
+                    "Từ bản GDD dưới đây, trả về DUY NHẤT 1 cụm từ khóa tìm kiếm ngắn (3-5 từ) trên Google Play để tìm game cùng thể loại. Không giải thích.",
+                    gdd[:1500],
+                ).strip().splitlines()[0].strip('"\' ')
+                if kw:
+                    query = kw
+            except Exception:
+                pass
+        apps, raw_reviews = [], ""
+        try:
+            apps, raw_reviews = fetch_playstore_reviews(query, max_apps=3, reviews_per_app=20)
+        except Exception as e:
+            print("Cào CH Play lỗi tạm:", type(e).__name__, e)
+        apps = [{"title": a["title"], "score": a.get("score")} for a in apps]
+        user = (
+            f"# GDD game hiện tại\n{gdd}\n\n"
+            f"# Người dùng muốn cải tiến ở đâu\n{focus_area}\n\n"
+            + (f"# Review thật trên CH Play (từ khóa: {query})\n{raw_reviews[:9000]}" if raw_reviews else "# (Không lấy được review CH Play, hãy phân tích dựa trên GDD và kinh nghiệm thể loại)")
+        )
 
     system = (
         "Bạn là Game Product Director cho Godot 4.8.\n"
         "Người dùng muốn cải tiến một mảng cụ thể của game hiện tại. Dựa vào GDD hiện tại, yêu cầu của người dùng "
         "và review thực tế từ người chơi trên CH Play của các game cùng thể loại (nếu có), hãy:\n"
         "1. Tổng hợp ngắn gọn 3-5 điểm cải tiến quan trọng nhất tập trung đúng vào chỗ người dùng yêu cầu.\n"
-        "2. Tự tạo 2-4 task code/scene cụ thể, nhỏ gọn (chỉ trong scripts/, scenes/, assets/, tests/) để xưởng thực hiện ngay.\n"
+        "2. Đề xuất 2-4 task code/scene cụ thể, nhỏ gọn (chỉ trong scripts/, scenes/, assets/, tests/) để người dùng duyệt trước khi chạy.\n"
         'Chỉ trả về JSON: {"summary": "tóm tắt 1-2 câu", "points": ["..."], "tasks": [{"title": "...", "description": "..."}]}.'
-    )
-    user = (
-        f"# GDD game hiện tại\n{gdd}\n\n"
-        f"# Người dùng muốn cải tiến ở đâu\n{focus_area}\n\n"
-        + (f"# Review thật trên CH Play (từ khóa: {query})\n{raw_reviews[:9000]}" if raw_reviews else "# (Không lấy được review CH Play, hãy phân tích dựa trên GDD và kinh nghiệm thể loại)")
     )
     data = parse_json(ask("game-lead", system, user))
     points = [str(x).strip() for x in (data.get("points") or []) if str(x).strip()][:5]
@@ -165,15 +185,36 @@ def improve_from_playstore(focus_area):
     ]
     if not raw_tasks:
         raise ValueError("Chưa tạo được task cải tiến nào.")
-    ids = [add_task(t["title"], [], "pending", t.get("description", "")) for t in raw_tasks]
-    return {
+    draft = {
+        "focus": focus_area or (existing.get("focus", "") if existing else ""),
         "query": query,
-        "apps": [{"title": a["title"], "score": a.get("score")} for a in apps],
+        "apps": apps,
         "summary": str(data.get("summary") or "").strip(),
         "points": points,
         "tasks": raw_tasks,
-        "ids": ids,
     }
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = IMPROVE_PENDING.with_suffix(".tmp")
+    tmp.write_text(json.dumps(draft, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(IMPROVE_PENDING)
+    return draft
+
+
+def approve_improve():
+    """Chỉ nạp các task cải tiến đã duyệt vào hàng đợi (không tự bật chạy)."""
+    draft = get_pending_improve()
+    if not draft or not draft.get("tasks"):
+        return False, "Không có bản nháp cải tiến nào đang chờ duyệt.", []
+    ids = [add_task(t["title"], [], "pending", t.get("description", "")) for t in draft["tasks"]]
+    IMPROVE_PENDING.unlink(missing_ok=True)
+    return True, f"Đã duyệt & nạp {len(ids)} task cải tiến vào hàng đợi: {', '.join(ids)}", ids
+
+
+def discard_improve():
+    if IMPROVE_PENDING.exists():
+        IMPROVE_PENDING.unlink(missing_ok=True)
+        return True
+    return False
 
 
 def analyze_playstore(query):

@@ -25,8 +25,12 @@ PROMPTS = {
         "VD: Thêm vũ khí cung tên và boss rồng ở màn 3...",
     ),
     "improve": (
-        "✨ <b>Bạn muốn cải tiến ở đâu?</b> (Xưởng sẽ tự lên CH Play đọc review game cùng thể loại, tổng hợp và tự đẩy task vào hàng đợi):",
+        "✨ <b>Bạn muốn cải tiến ở đâu?</b> (Xưởng sẽ tự lên CH Play đọc review game cùng thể loại và gửi bản đề xuất về đây để bạn duyệt):",
         "VD: Cải tiến gameplay đánh boss và giao diện HUD cho gọn",
+    ),
+    "improve_edit": (
+        "✏️ <b>Nhập nội dung muốn sửa / bổ sung vào đề xuất cải tiến:</b>",
+        "VD: Bỏ task làm lại menu, thêm hiệu ứng rung màn hình...",
     ),
     "addtask": (
         "➕ <b>Nhập việc cần thêm vào hàng đợi</b> (không cần ghi tên file):",
@@ -56,17 +60,15 @@ async def _do_draft_gdd(msg, idea_text="", feedback=""):
         await st.edit_text(f"❌ Soạn GDD lỗi: {type(e).__name__}: {str(e)[:400]}")
 
 
-async def _do_improve(msg, focus_area):
-    st = await msg.reply_text("✨ Đang tự đọc GDD, lên CH Play tổng hợp review game cùng thể loại và tự tạo task cải tiến vào hàng đợi...")
+async def _do_improve(msg, focus_area="", feedback=""):
+    st = await msg.reply_text("✨ Đang tự đọc GDD, lên CH Play tổng hợp review và soạn đề xuất cải tiến chờ bạn duyệt...")
     try:
-        res = await asyncio.to_thread(o.improve_from_playstore, focus_area)
-        ap_on = ui.autopilot_on()
-        if ap_on:
-            await asyncio.to_thread(ui.wake_autopilot)
+        draft = await asyncio.to_thread(o.improve_from_playstore, focus_area, feedback)
+        text, kb = ui.improve_preview_view(draft)
         await st.delete()
-        await msg.reply_text(ui.improve_report_html(res, ap_on), parse_mode="HTML", reply_markup=ui.main_menu_markup())
+        await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
     except Exception as e:
-        await st.edit_text(f"❌ Cải tiến game lỗi: {type(e).__name__}: {str(e)[:400]}")
+        await st.edit_text(f"❌ Soạn đề xuất cải tiến lỗi: {type(e).__name__}: {str(e)[:400]}")
 
 
 async def _do_playstore(msg, query):
@@ -250,7 +252,9 @@ async def handle_text(u: Update, c: ContextTypes.DEFAULT_TYPE):
     if mode == "idea_edit":
         return await _do_draft_gdd(u.message, feedback=text)
     if mode == "improve":
-        return await _do_improve(u.message, text)
+        return await _do_improve(u.message, focus_area=text)
+    if mode == "improve_edit":
+        return await _do_improve(u.message, feedback=text)
     if mode == "addtask":
         return await _do_add_task(u.message, text)
     if mode == "chplay":
@@ -283,14 +287,31 @@ async def on_callback(u: Update, c: ContextTypes.DEFAULT_TYPE):
             await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
     elif data == "gdd:approve":
         ok, res, _ = await asyncio.to_thread(o.approve_gdd)
-        if ok:
-            ap_msg = await asyncio.to_thread(ui.start_autopilot)
-            await msg.reply_text(f"✅ {res}\n\n{ap_msg}", reply_markup=ui.main_menu_markup())
-        else:
-            await msg.reply_text(res, reply_markup=ui.main_menu_markup())
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("🚀 Bật Autopilot ngay", callback_data="ap:start"),
+            InlineKeyboardButton("📝 Xem hàng đợi", callback_data="act:backlog"),
+        ]]) if ok else ui.main_menu_markup()
+        await msg.reply_text(f"✅ {res}\n\nBấm 🚀 Bật Autopilot khi bạn sẵn sàng cho xưởng chạy." if ok else res, reply_markup=kb)
     elif data == "gdd:discard":
         o.discard_gdd()
         await msg.reply_text("🗑️ Đã hủy bản nháp GDD.", reply_markup=ui.main_menu_markup())
+    elif data == "act:imp_view":
+        draft = o.get_pending_improve()
+        if not draft:
+            await msg.reply_text("Không có đề xuất cải tiến nào đang chờ duyệt.", reply_markup=ui.main_menu_markup())
+        else:
+            text, kb = ui.improve_preview_view(draft)
+            await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
+    elif data == "imp:approve":
+        ok, res, _ = await asyncio.to_thread(o.approve_improve)
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("🚀 Bật Autopilot ngay", callback_data="ap:start"),
+            InlineKeyboardButton("📝 Xem hàng đợi", callback_data="act:backlog"),
+        ]]) if ok else ui.main_menu_markup()
+        await msg.reply_text(f"✅ {res}\n\nBấm 🚀 Bật Autopilot khi bạn sẵn sàng cho xưởng chạy." if ok else res, reply_markup=kb)
+    elif data == "imp:discard":
+        o.discard_improve()
+        await msg.reply_text("🗑️ Đã hủy đề xuất cải tiến.", reply_markup=ui.main_menu_markup())
     elif data == "ps:queue":
         ok, res, _ = await asyncio.to_thread(o.queue_playstore_tasks)
         if ok and ui.autopilot_on():

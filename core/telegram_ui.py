@@ -82,13 +82,18 @@ def dashboard_html():
     else:
         state = "⚪ <b>Autopilot đang tắt</b>"
     pending_gdd = o.get_pending_gdd()
-    gdd_line = "\n📝 <i>Có 1 bản thiết kế GDD đang chờ duyệt</i>" if pending_gdd else ""
+    pending_imp = o.get_pending_improve()
+    extra = ""
+    if pending_gdd:
+        extra += "\n📝 <i>Có 1 bản thiết kế GDD đang chờ duyệt</i>"
+    if pending_imp:
+        extra += "\n✨ <i>Có 1 bản đề xuất cải tiến đang chờ duyệt</i>"
     return (
         f"🏭 <b>XƯỞNG GAME TỰ ĐỘNG</b>\n"
         f"━━━━━━━━━━━━━━━\n"
         f"⚙️ {state}\n"
-        f"📊 {esc(o.status())}{gdd_line}\n\n"
-        f"<i>Bấm 💡 Ý tưởng mới để AI tự phân tích game &amp; lập lộ trình từ A→Z, hoặc ✨ Cải tiến game để tự soi review CH Play &amp; nâng cấp.</i>"
+        f"📊 {esc(o.status())}{extra}\n\n"
+        f"<i>Bấm 💡 Ý tưởng mới hoặc ✨ Cải tiến game — mọi đề xuất đều gửi về đây để bạn duyệt trước khi chạy.</i>"
     )
 
 
@@ -123,6 +128,8 @@ def main_menu_markup():
             InlineKeyboardButton("📜 Xem Log", callback_data="act:log"),
         ],
     ]
+    if o.get_pending_improve():
+        rows.insert(0, [InlineKeyboardButton("✨ Xem đề xuất cải tiến chờ duyệt", callback_data="act:imp_view")])
     if o.get_pending_gdd():
         rows.insert(0, [InlineKeyboardButton("📄 Xem bản thiết kế GDD chờ duyệt", callback_data="act:gdd_view")])
     return InlineKeyboardMarkup(rows)
@@ -140,7 +147,7 @@ def gdd_preview_view(gdd_md, docs, tasks):
         f"🗂 <b>Lộ trình tự động ({len(tasks)} task):</b>\n{task_lines}"
     )
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("✅ Duyệt & Tự chạy toàn bộ hàng đợi", callback_data="gdd:approve")],
+        [InlineKeyboardButton("✅ Duyệt GDD & Nạp hàng đợi", callback_data="gdd:approve")],
         [
             InlineKeyboardButton("✏️ Sửa / Bổ sung ý tưởng", callback_data="ask:idea_edit"),
             InlineKeyboardButton("❌ Hủy nháp", callback_data="gdd:discard"),
@@ -218,29 +225,30 @@ def lessons_view():
     return (header + "\n\n".join(lines))[:4000], InlineKeyboardMarkup(rows)
 
 
-def improve_report_html(res, ap_on):
-    ap_note = (
-        "\n🚀 <i>Autopilot đang bật — các task cải tiến sẽ tự động chạy ngay!</i>"
-        if ap_on
-        else "\n⚪ <i>Bấm 🚀 Bật Autopilot để xưởng tự chạy các task cải tiến này.</i>"
-    )
+def improve_preview_view(draft):
     apps = ", ".join(
         f"{a['title']} ({a['score']:.1f}★)" if isinstance(a.get("score"), (int, float)) else a["title"]
-        for a in res.get("apps", [])
+        for a in draft.get("apps", [])
     ) or "tự phân tích theo GDD"
-    pts = "\n".join(f"  • {esc(p)}" for p in res.get("points", []))
-    tlines = "\n".join(
-        f"  • <code>{esc(tid)}</code> <b>{esc(t['title'])}</b>"
-        for tid, t in zip(res["ids"], res["tasks"])
-    )
-    return (
-        f"✨ <b>ĐÃ TỔNG HỢP REVIEW CH PLAY &amp; NẠP HÀNG ĐỢI</b>\n"
+    pts = "\n".join(f"  • {esc(p)}" for p in draft.get("points", []))
+    tasks = draft.get("tasks") or []
+    tlines = "\n".join(f"  {i + 1}. <b>{esc(t['title'])}</b>" for i, t in enumerate(tasks))
+    text = (
+        f"✨ <b>ĐỀ XUẤT CẢI TIẾN (CHỜ DUYỆT)</b>\n"
         f"━━━━━━━━━━━━━━━\n"
         f"🔎 <b>Đã soi trên CH Play:</b> {esc(apps)}\n"
-        f"💬 {esc(res.get('summary', ''))}\n\n"
-        f"📌 <b>Điểm cần cải tiến:</b>\n{pts}\n\n"
-        f"🗂 <b>Đã tự nạp {len(res['ids'])} task vào hàng đợi:</b>\n{tlines}{ap_note}"
-    )[:4000]
+        f"💬 {esc(draft.get('summary', ''))}\n\n"
+        f"📌 <b>Điểm nên cải tiến:</b>\n{pts}\n\n"
+        f"🗂 <b>Task đề xuất ({len(tasks)}):</b>\n{tlines}"
+    )
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Duyệt & Nạp vào hàng đợi", callback_data="imp:approve")],
+        [
+            InlineKeyboardButton("✏️ Sửa / Bổ sung", callback_data="ask:improve_edit"),
+            InlineKeyboardButton("❌ Hủy nháp", callback_data="imp:discard"),
+        ],
+    ])
+    return text[:4000], kb
 
 
 def playstore_report_view(rep):
