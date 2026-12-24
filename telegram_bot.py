@@ -430,6 +430,20 @@ async def post_init(app: Application):
         BotCommand("syncfactory", "Đồng bộ code xưởng & bài học với Git"),
         BotCommand("log", "Xem log chạy gần nhất"),
     ])
+    # Tự phục hồi: nếu cờ autopilot.on còn bật (do bot vừa restart/VPS vừa reboot)
+    # nhưng chưa có tiến trình nào thực sự chạy nền, tự khởi động lại worker.
+    if ui.autopilot_on():
+        woke = await asyncio.to_thread(ui.wake_autopilot)
+        if woke:
+            chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+            if chat_id:
+                try:
+                    await app.bot.send_message(
+                        chat_id=int(chat_id),
+                        text="🔄 Bot vừa khởi động lại — Autopilot đang bật nên đã tự phục hồi tiến trình chạy nền.",
+                    )
+                except Exception:
+                    pass
 
 
 def main():
