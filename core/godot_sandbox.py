@@ -1,5 +1,6 @@
 """Chạy Godot 4.8 trong sandbox user `gamerun`: Quality Gate + Unit Test, Chụp ảnh màn hình, Export Web HTML5."""
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -119,6 +120,95 @@ include_filter=""
 exclude_filter=""
 export_path=""
 '''
+
+# {i} = chi so preset (de ghep noi tiep neu export_presets.cfg da co preset khac);
+# {slug}/{display} = ten goi/ten hien thi lay tu project.godot. Da test thuc te tren
+# ARM64 (Oracle VPS) -- can qemu-user-static + goi amd64 (libc6, libstdc++6, zlib1g)
+# de aapt2/zipalign (binary x86-64) chay duoc, va build-tools/platform dung ban Godot
+# 4.8 doi hoi (build-tools;36.1.0, platforms;android-36) du gradle_build=false.
+EXPORT_PRESET_ANDROID_TEMPLATE = '''[preset.{i}]
+
+name="Android"
+platform="Android"
+runnable=true
+advanced_options=false
+dedicated_server=false
+custom_features=""
+export_filter="all_resources"
+include_filter=""
+exclude_filter=""
+export_path=""
+encryption_include_filters=""
+encryption_exclude_filters=""
+encrypt_pck=false
+encrypt_directory=false
+
+[preset.{i}.options]
+
+custom_template/debug=""
+custom_template/release=""
+gradle_build/use_gradle_build=false
+gradle_build/export_format=0
+architectures/armeabi-v7a=false
+architectures/arm64-v8a=true
+architectures/x86=false
+architectures/x86_64=false
+version/code=1
+version/name="1.0"
+package/unique_name="com.gamefactory.{slug}"
+package/name="{display}"
+package/signed=true
+package/app_category=2
+package/retain_data_on_uninstall=false
+package/exclude_from_recents=false
+package/show_as_launcher_app=false
+screen/immersive_mode=true
+screen/support_small=true
+screen/support_normal=true
+screen/support_large=true
+screen/support_xlarge=true
+user_data_backup/allow=false
+command_line/extra_args=""
+apk_expansion/enable=false
+permissions/custom_permissions=PackedStringArray()
+'''
+
+
+def _next_preset_index(content):
+    indices = [int(m) for m in re.findall(r"^\[preset\.(\d+)\]$", content, re.M)]
+    return (max(indices) + 1) if indices else 0
+
+
+def _ensure_preset(project, platform_name, build_block):
+    """Dam bao export_presets.cfg co it nhat 1 preset cho `platform_name`; neu chua co
+    thi THEM VAO cuoi file (khong dong den preset da co san) -- de export_web() va
+    export_android() cung chay duoc tren 1 project ma khong ghi de nhau."""
+    presets = project / "export_presets.cfg"
+    content = presets.read_text(encoding="utf-8") if presets.is_file() else ""
+    if f'platform="{platform_name}"' in content:
+        return
+    index = _next_preset_index(content)
+    block = build_block(index)
+    old = os.umask(0o007)
+    try:
+        with presets.open("a", encoding="utf-8") as f:
+            if content and not content.endswith("\n\n"):
+                f.write("\n" if content.endswith("\n") else "\n\n")
+            f.write(block)
+        os.chmod(presets, 0o660)
+    finally:
+        os.umask(old)
+
+
+def _project_display_name(project):
+    godot_cfg = project / "project.godot"
+    text = godot_cfg.read_text(encoding="utf-8") if godot_cfg.is_file() else ""
+    m = re.search(r'config/name\s*=\s*"([^"]*)"', text)
+    return m.group(1) if m and m.group(1) else "Game"
+
+
+def _package_slug(display_name):
+    return re.sub(r"[^a-z0-9]+", "", display_name.lower()) or "game"
 
 
 def godot(project, *args):
@@ -258,5 +348,55 @@ def export_web(tag=""):
         return True, str(WEB_DIR)
     except Exception as e:
         return False, f"Export Web lỗi: {type(e).__name__}: {e}"
+    finally:
+        shutil.rmtree(box, ignore_errors=True)
+
+
+ANDROID_APK_NAME = "android-debug.apk"
+
+
+def export_android(tag=""):
+    """Export bản Android (APK debug, tự ký) trong sandbox gamerun và đặt vào cùng
+    thư mục web-preview (để tải trực tiếp qua link, giống cách export_web() làm).
+    Lưu ý: export_web() thay THẾ TOÀN BỘ WEB_DIR mỗi lần chạy -- nên trong run()/
+    test_and_preview() luôn gọi export_web() TRƯỚC rồi mới gọi export_android(),
+    nếu không APK sẽ bị xoá theo khi Web export chạy sau."""
+    if not (REPO / "project.godot").is_file():
+        return False, "Chưa có project.godot trong workspace."
+    box = Path(tempfile.mkdtemp(dir=SANDBOX_ROOT))
+    try:
+        project = _prepare_sandbox_project(box)
+        display_name = _project_display_name(project)
+        slug = _package_slug(display_name)
+        _ensure_preset(
+            project, "Android",
+            lambda i: EXPORT_PRESET_ANDROID_TEMPLATE.format(i=i, slug=slug, display=display_name),
+        )
+        out_dir = box / "android_out"
+        old = os.umask(0o007)
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_dir.chmod(0o2770)
+        finally:
+            os.umask(old)
+        godot(project, "--import")
+        apk_path = out_dir / ANDROID_APK_NAME
+        code, log = godot(project, "--export-debug", "Android", str(apk_path))
+        if code != 0 or not apk_path.is_file():
+            return False, f"Export Android lỗi (exit {code}): {log[-800:]}"
+        WEB_DIR.mkdir(parents=True, exist_ok=True)
+        dest = WEB_DIR / ANDROID_APK_NAME
+        staging = WEB_DIR / f"{ANDROID_APK_NAME}.tmp"
+        shutil.copyfile(apk_path, staging)
+        staging.replace(dest)
+        if WEB_URL:
+            base = WEB_URL.split("?", 1)[0]
+            if not base.endswith("/"):
+                base += "/"
+            url = f"{base}{ANDROID_APK_NAME}"
+            return True, url
+        return True, str(dest)
+    except Exception as e:
+        return False, f"Export Android lỗi: {type(e).__name__}: {e}"
     finally:
         shutil.rmtree(box, ignore_errors=True)

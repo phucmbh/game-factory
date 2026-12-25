@@ -28,6 +28,7 @@ if WEB_URL and not WEB_URL.endswith("/") and not WEB_URL.endswith(".html"):
 
 ENABLE_SCREENSHOT = os.environ.get("GF_SCREENSHOT", "1").strip().lower() in ("1", "true", "yes")
 ENABLE_WEB_EXPORT = os.environ.get("GF_WEB_EXPORT", "1").strip().lower() in ("1", "true", "yes")
+ENABLE_ANDROID_EXPORT = os.environ.get("GF_ANDROID_EXPORT", "1").strip().lower() in ("1", "true", "yes")
 ENABLE_REVIEW = os.environ.get("GF_REVIEW", "1").strip().lower() in ("1", "true", "yes")
 
 BRANCH = "auto-dev"

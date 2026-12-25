@@ -1,5 +1,5 @@
 """Entrypoint CLI và vòng lặp điều phối chính của Xưởng Game Tự Động.
-Lệnh: init <git-url> | run | autopilot | status | lint | web | backup | restore | sync-assets | sync-factory
+Lệnh: init <git-url> | run | autopilot | status | lint | web | android | backup | restore | sync-assets | sync-factory
 """
 import subprocess
 import sys
@@ -13,6 +13,7 @@ from core.config import (
     AUTOPILOT_FLAG,
     BRANCH,
     DATA,
+    ENABLE_ANDROID_EXPORT,
     ENABLE_REVIEW,
     ENABLE_WEB_EXPORT,
     LAST_TESTED_COMMIT,
@@ -37,7 +38,7 @@ from core.game_director import (
     improve_from_playstore,
     queue_playstore_tasks,
 )
-from core.godot_sandbox import capture_screenshot, export_web, quality_gate
+from core.godot_sandbox import capture_screenshot, export_android, export_web, quality_gate
 from core.infra import (
     ask,
     backup_now,
@@ -165,9 +166,14 @@ def run():
         ok_web, web_info = export_web(commit_short)
         if ok_web and WEB_URL:
             web_msg = f"\nChơi thử Web: {web_info}"
+    android_msg = ""
+    if ENABLE_ANDROID_EXPORT:
+        ok_android, android_info = export_android(commit_short)
+        if ok_android and WEB_URL:
+            android_msg = f"\nCài Android: {android_info}"
     notify(
         f"XONG {task['id']} {task['title']}\n{status()}\nPlaceholder mới: {len(made)}\n"
-        f"Commit {commit_short}\n{note}{lesson_msg}{web_msg}",
+        f"Commit {commit_short}\n{note}{lesson_msg}{web_msg}{android_msg}",
         photo=photo,
     )
 
@@ -202,7 +208,12 @@ def test_and_preview(only_if_new=False):
         ok_web, web_info = export_web(commit_short)
         if ok_web and WEB_URL:
             web_msg = f"\n🎮 Chơi thử Web: {web_info}"
-    msg = f"✅ TEST PASS ({commit_short}) {subject}{web_msg}"
+    android_msg = ""
+    if ENABLE_ANDROID_EXPORT:
+        ok_android, android_info = export_android(commit_short)
+        if ok_android and WEB_URL:
+            android_msg = f"\n📱 Cài Android: {android_info}"
+    msg = f"✅ TEST PASS ({commit_short}) {subject}{web_msg}{android_msg}"
     notify(msg, photo=photo)
     return True, msg
 
@@ -251,6 +262,10 @@ if __name__ == "__main__":
         print(lint_docs())
     elif cmd == "web":
         ok, info = export_web()
+        print(info)
+        sys.exit(0 if ok else 1)
+    elif cmd == "android":
+        ok, info = export_android()
         print(info)
         sys.exit(0 if ok else 1)
     elif cmd == "backup":
