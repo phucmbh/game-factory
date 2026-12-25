@@ -15,6 +15,10 @@ from telegram.ext import (
 import orchestrator as o
 from core import telegram_ui as ui
 
+# Khoá đơn giản trong bộ nhớ process: chặn bấm nút / gõ lệnh trùng khi 1 thao tác
+# nặng (cùng tên) đang chạy — tránh 2 thread cùng đụng vào 1 file trạng thái/git repo.
+_BUSY_OPS = set()
+
 PROMPTS = {
     "idea": (
         "💡 <b>Nhập ý tưởng game của bạn</b> (chỉ cần 1–2 câu, AI sẽ tự soi CH Play, tham khảo game cùng thể loại và lên lộ trình trọn bộ):",
@@ -50,6 +54,9 @@ async def _ask_input(msg, c, mode):
 
 
 async def _do_draft_gdd(msg, idea_text="", feedback=""):
+    if "draft_gdd" in _BUSY_OPS:
+        return await msg.reply_text("⏳ Đang soạn GDD rồi, đợi xong đã nhé.")
+    _BUSY_OPS.add("draft_gdd")
     st = await msg.reply_text("🧠 Game Director đang cào review CH Play, phân tích game tham khảo, viết GDD + docs/ và lập lộ trình 10–14 task...")
     try:
         gdd_md, docs, tasks = await asyncio.to_thread(o.draft_gdd, idea_text, feedback)
@@ -58,9 +65,14 @@ async def _do_draft_gdd(msg, idea_text="", feedback=""):
         await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
     except Exception as e:
         await st.edit_text(f"❌ Soạn GDD lỗi: {type(e).__name__}: {str(e)[:400]}")
+    finally:
+        _BUSY_OPS.discard("draft_gdd")
 
 
 async def _do_improve(msg, focus_area="", feedback=""):
+    if "improve" in _BUSY_OPS:
+        return await msg.reply_text("⏳ Đang soạn đề xuất cải tiến rồi, đợi xong đã nhé.")
+    _BUSY_OPS.add("improve")
     st = await msg.reply_text("✨ Đang tự đọc GDD, lên CH Play tổng hợp review và soạn đề xuất cải tiến chờ bạn duyệt...")
     try:
         draft = await asyncio.to_thread(o.improve_from_playstore, focus_area, feedback)
@@ -69,6 +81,8 @@ async def _do_improve(msg, focus_area="", feedback=""):
         await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
     except Exception as e:
         await st.edit_text(f"❌ Soạn đề xuất cải tiến lỗi: {type(e).__name__}: {str(e)[:400]}")
+    finally:
+        _BUSY_OPS.discard("improve")
 
 
 async def _do_playstore(msg, query):
@@ -199,41 +213,71 @@ async def lint(u: Update, c: ContextTypes.DEFAULT_TYPE):
 
 
 async def test_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
-    await u.message.reply_text("🧪 Đang kéo code mới nhất từ auto-dev, chạy Godot Quality Gate, chụp ảnh & export Web...")
-    await asyncio.to_thread(o.test_and_preview, False)
+    if "test" in _BUSY_OPS:
+        return await u.message.reply_text("⏳ Test đang chạy rồi, đợi xong đã nhé.")
+    _BUSY_OPS.add("test")
+    try:
+        await u.message.reply_text("🧪 Đang kéo code mới nhất từ auto-dev, chạy Godot Quality Gate, chụp ảnh & export Web...")
+        await asyncio.to_thread(o.test_and_preview, False)
+    finally:
+        _BUSY_OPS.discard("test")
 
 
 async def web(u: Update, c: ContextTypes.DEFAULT_TYPE):
-    await u.message.reply_text("🌐 Đang export bản Web (HTML5)...")
-    tag = ""
+    if "web" in _BUSY_OPS:
+        return await u.message.reply_text("⏳ Export Web đang chạy rồi, đợi xong đã nhé.")
+    _BUSY_OPS.add("web")
     try:
-        tag = await asyncio.to_thread(o.git, "rev-parse", "--short", "HEAD")
-    except Exception:
-        pass
-    ok, info = await asyncio.to_thread(o.export_web, tag)
-    await u.message.reply_text(f"🎮 Chơi thử Web: {info}" if ok else info[-3500:])
+        await u.message.reply_text("🌐 Đang export bản Web (HTML5)...")
+        tag = ""
+        try:
+            tag = await asyncio.to_thread(o.git, "rev-parse", "--short", "HEAD")
+        except Exception:
+            pass
+        ok, info = await asyncio.to_thread(o.export_web, tag)
+        await u.message.reply_text(f"🎮 Chơi thử Web: {info}" if ok else info[-3500:])
+    finally:
+        _BUSY_OPS.discard("web")
 
 
 async def backup(u: Update, c: ContextTypes.DEFAULT_TYPE):
-    zip_path, count, r2_key = await asyncio.to_thread(o.backup_now)
+    if "backup" in _BUSY_OPS:
+        return await u.message.reply_text("⏳ Backup đang chạy rồi, đợi xong đã nhé.")
+    _BUSY_OPS.add("backup")
     try:
-        caption = f"💾 Backup {count} file trạng thái/bài học." + (f"\nR2: {r2_key}" if r2_key else "")
-        with open(zip_path, "rb") as f:
-            await u.message.reply_document(document=f, filename=zip_path.name, caption=caption)
+        zip_path, count, r2_key = await asyncio.to_thread(o.backup_now)
+        try:
+            caption = f"💾 Backup {count} file trạng thái/bài học." + (f"\nR2: {r2_key}" if r2_key else "")
+            with open(zip_path, "rb") as f:
+                await u.message.reply_document(document=f, filename=zip_path.name, caption=caption)
+        finally:
+            zip_path.unlink(missing_ok=True)
     finally:
-        zip_path.unlink(missing_ok=True)
+        _BUSY_OPS.discard("backup")
 
 
 async def syncassets(u: Update, c: ContextTypes.DEFAULT_TYPE):
-    await u.message.reply_text("🔄 Đang đồng bộ kho asset với Cloudflare R2...")
-    _, _, msg = await asyncio.to_thread(o.sync_assets_now)
-    await u.message.reply_text(msg)
+    if "syncassets" in _BUSY_OPS:
+        return await u.message.reply_text("⏳ Đồng bộ asset đang chạy rồi, đợi xong đã nhé.")
+    _BUSY_OPS.add("syncassets")
+    try:
+        await u.message.reply_text("🔄 Đang đồng bộ kho asset với Cloudflare R2...")
+        _, _, msg = await asyncio.to_thread(o.sync_assets_now)
+        await u.message.reply_text(msg)
+    finally:
+        _BUSY_OPS.discard("syncassets")
 
 
 async def syncfactory(u: Update, c: ContextTypes.DEFAULT_TYPE):
-    await u.message.reply_text("🔁 Đang đồng bộ mã nguồn xưởng & LESSONS_LEARNED.md với GitHub...")
-    _, msg = await asyncio.to_thread(o.sync_factory_repo)
-    await u.message.reply_text(msg)
+    if "syncfactory" in _BUSY_OPS:
+        return await u.message.reply_text("⏳ Đồng bộ factory đang chạy rồi, đợi xong đã nhé.")
+    _BUSY_OPS.add("syncfactory")
+    try:
+        await u.message.reply_text("🔁 Đang đồng bộ mã nguồn xưởng & LESSONS_LEARNED.md với GitHub...")
+        _, msg = await asyncio.to_thread(o.sync_factory_repo)
+        await u.message.reply_text(msg)
+    finally:
+        _BUSY_OPS.discard("syncfactory")
 
 
 async def handle_text(u: Update, c: ContextTypes.DEFAULT_TYPE):
@@ -354,33 +398,68 @@ async def on_callback(u: Update, c: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("🔍 Đang kiểm tra tài liệu...")
         await msg.reply_text((await asyncio.to_thread(o.lint_docs))[-4000:])
     elif data == "act:test":
-        await msg.reply_text("🧪 Đang kéo code mới nhất từ auto-dev, chạy Godot Quality Gate, chụp ảnh & export Web...")
-        await asyncio.to_thread(o.test_and_preview, False)
+        if "test" in _BUSY_OPS:
+            await msg.reply_text("⏳ Test đang chạy rồi, đợi xong đã nhé.")
+        else:
+            _BUSY_OPS.add("test")
+            try:
+                await msg.reply_text("🧪 Đang kéo code mới nhất từ auto-dev, chạy Godot Quality Gate, chụp ảnh & export Web...")
+                await asyncio.to_thread(o.test_and_preview, False)
+            finally:
+                _BUSY_OPS.discard("test")
     elif data == "act:web":
-        await msg.reply_text("🌐 Đang export bản Web (HTML5)...")
-        tag = ""
-        try:
-            tag = await asyncio.to_thread(o.git, "rev-parse", "--short", "HEAD")
-        except Exception:
-            pass
-        ok, info = await asyncio.to_thread(o.export_web, tag)
-        await msg.reply_text(f"🎮 Chơi thử Web: {info}" if ok else info[-3500:])
+        if "web" in _BUSY_OPS:
+            await msg.reply_text("⏳ Export Web đang chạy rồi, đợi xong đã nhé.")
+        else:
+            _BUSY_OPS.add("web")
+            try:
+                await msg.reply_text("🌐 Đang export bản Web (HTML5)...")
+                tag = ""
+                try:
+                    tag = await asyncio.to_thread(o.git, "rev-parse", "--short", "HEAD")
+                except Exception:
+                    pass
+                ok, info = await asyncio.to_thread(o.export_web, tag)
+                await msg.reply_text(f"🎮 Chơi thử Web: {info}" if ok else info[-3500:])
+            finally:
+                _BUSY_OPS.discard("web")
     elif data == "act:backup":
-        zip_path, count, r2_key = await asyncio.to_thread(o.backup_now)
-        try:
-            caption = f"💾 Backup {count} file trạng thái/bài học." + (f"\nR2: {r2_key}" if r2_key else "")
-            with open(zip_path, "rb") as f:
-                await msg.reply_document(document=f, filename=zip_path.name, caption=caption)
-        finally:
-            zip_path.unlink(missing_ok=True)
+        if "backup" in _BUSY_OPS:
+            await msg.reply_text("⏳ Backup đang chạy rồi, đợi xong đã nhé.")
+        else:
+            _BUSY_OPS.add("backup")
+            try:
+                zip_path, count, r2_key = await asyncio.to_thread(o.backup_now)
+                try:
+                    caption = f"💾 Backup {count} file trạng thái/bài học." + (f"\nR2: {r2_key}" if r2_key else "")
+                    with open(zip_path, "rb") as f:
+                        await msg.reply_document(document=f, filename=zip_path.name, caption=caption)
+                finally:
+                    zip_path.unlink(missing_ok=True)
+            finally:
+                _BUSY_OPS.discard("backup")
     elif data == "act:syncassets":
-        await msg.reply_text("🔄 Đang đồng bộ kho asset với Cloudflare R2...")
-        _, _, res = await asyncio.to_thread(o.sync_assets_now)
-        await msg.reply_text(res)
+        if "syncassets" in _BUSY_OPS:
+            await msg.reply_text("⏳ Đồng bộ asset đang chạy rồi, đợi xong đã nhé.")
+        else:
+            _BUSY_OPS.add("syncassets")
+            try:
+                await msg.reply_text("🔄 Đang đồng bộ kho asset với Cloudflare R2...")
+                _, _, res = await asyncio.to_thread(o.sync_assets_now)
+                await msg.reply_text(res)
+            finally:
+                _BUSY_OPS.discard("syncassets")
     elif data == "act:syncfactory":
-        await msg.reply_text("🔁 Đang đồng bộ mã nguồn xưởng & LESSONS_LEARNED.md với GitHub...")
-        _, res = await asyncio.to_thread(o.sync_factory_repo)
-        await msg.reply_text(res)
+        if "syncfactory" in _BUSY_OPS:
+            await msg.reply_text("⏳ Đồng bộ factory đang chạy rồi, đợi xong đã nhé.")
+        else:
+            _BUSY_OPS.add("syncfactory")
+            try:
+                await msg.reply_text("🔁 Đang đồng bộ mã nguồn xưởng & LESSONS_LEARNED.md với GitHub...")
+                _, res = await asyncio.to_thread(o.sync_factory_repo)
+                await msg.reply_text(res)
+            finally:
+                _BUSY_OPS.discard("syncfactory")
     elif data.startswith("task_ok:"):
         tid = data.split(":", 1)[1]
         ok = o.set_status(tid, "pending")
