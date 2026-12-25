@@ -6,7 +6,7 @@ from pathlib import Path
 
 import requests
 
-from core.config import ALLOWED, APP, BRANCH, CC0_DIR, DATA, GATEWAY, JSON_FENCE, REPO
+from core.config import ALLOWED, APP, BRANCH, CC0_DIR, DATA, GATEWAY, REPO
 from core.r2_sync import (
     is_configured as r2_configured,
     make_backup_zip,
@@ -58,16 +58,40 @@ def ask(group, system, user):
     return r.json()["choices"][0]["message"]["content"]
 
 
+def _json_balanced_end(text, start):
+    """Quét từ dấu { đầu tiên, đếm độ sâu ngoặc có tôn trọng chuỗi/escape bên
+    trong, trả về vị trí dấu } đóng khớp (hoặc -1 nếu không cân bằng). Thay cho
+    regex non-greedy cũ, vốn cắt cụt ngay tại dấu } lồng nhau đầu tiên gặp phải."""
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if esc:
+            esc = False
+            continue
+        if ch == "\\" and in_str:
+            esc = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            continue
+        if in_str:
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
 def parse_json(text):
-    m = JSON_FENCE.search(text)
-    if m:
-        try:
-            return json.loads(m.group(1))
-        except json.JSONDecodeError:
-            pass
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
+    start = text.find("{")
+    if start < 0:
         raise ValueError("Model không trả về JSON")
+    end = _json_balanced_end(text, start)
+    if end < 0:
+        raise ValueError("Model không trả về JSON hợp lệ (ngoặc không cân bằng)")
     return json.loads(text[start:end + 1])
 
 

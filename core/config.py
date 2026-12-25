@@ -46,7 +46,6 @@ ALLOWED = {
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 BAD_LOG = re.compile(r"SCRIPT ERROR|Parse Error|^ERROR:|Failed to load|GATE_FAIL", re.M)
-JSON_FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.S)
 DOC_INDEX_LINE = re.compile(r"^-\s+(docs/[\w./-]+\.md)\s*\|\s*keys:\s*([^|]+)(?:\|.*)?$", re.I)
 
 TEMPLATE = {
