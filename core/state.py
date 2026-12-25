@@ -43,5 +43,6 @@ def set_status(tid, status):
 def status():
     with backlog() as tasks:
         active = [t for t in tasks if t["status"] != "rejected"]
-        c = {s: sum(t["status"] == s for t in active) for s in ("done", "pending", "blocked", "proposed")}
-    return f"Tiến độ {c['done']}/{len(active)} | chờ {c['pending']} | kẹt {c['blocked']} | đề xuất {c['proposed']}"
+        c = {s: sum(t["status"] == s for t in active) for s in ("done", "pending", "in_progress", "blocked", "proposed")}
+    extra = f" | đang làm {c['in_progress']}" if c["in_progress"] else ""
+    return f"Tiến độ {c['done']}/{len(active)} | chờ {c['pending']}{extra} | kẹt {c['blocked']} | đề xuất {c['proposed']}"

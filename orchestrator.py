@@ -84,10 +84,18 @@ def run():
     reset_repo()
     with backlog() as tasks:
         task = next((dict(t) for t in tasks if t["status"] == "pending"), None)
+        if task:
+            # Claim ngay trong cùng transaction backlog(): tránh 2 lần gọi run()
+            # song song (cron + autopilot, hoặc bot tự phục hồi sau restart) lấy
+            # trùng 1 task rồi commit/push chồng lên nhau.
+            for t in tasks:
+                if t["id"] == task["id"]:
+                    t["status"] = "in_progress"
     if not task:
         return propose()
     ok, log = quality_gate()
     if not ok:
+        set_status(task["id"], "pending")
         return notify(f"Repo đã lỗi TRƯỚC khi làm {task['id']}, dừng lại.\n{log[-1500:]}")
     log, note, made = "", "", []
     last_gate_error = ""
@@ -97,6 +105,7 @@ def run():
             note = work(task, log, "game-lead" if attempt == 2 else "game-worker", generated=generated)
         except requests.RequestException as e:
             reset_repo()
+            set_status(task["id"], "pending")
             return notify(f"{task['id']}: gateway lỗi ({type(e).__name__}), sẽ thử lại lần sau.")
         except (ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
             reset_repo()
@@ -129,6 +138,7 @@ def run():
         git("push", "-q", "origin", BRANCH)
     except subprocess.CalledProcessError as e:
         reset_repo()
+        set_status(task["id"], "pending")
         return notify(f"{task['id']}: push lỗi, task vẫn pending.\n{e.stderr[-500:]}")
     set_status(task["id"], "done")
     commit_full = git("rev-parse", "HEAD")
